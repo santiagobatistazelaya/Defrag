@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Synapse | Async Brainstorm & Execution Engine</title>
+  <title>Defrag | Async Brainstorm & Execution Engine</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,25 +20,41 @@
     <div class="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
       <div class="flex items-center gap-3">
         <div class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow-lg shadow-indigo-500/20">
-          S
+          D
         </div>
         <div>
           <h1 class="text-base font-semibold tracking-tight text-white flex items-center gap-2">
-            Synapse Engine
-            <span class="text-[10px] font-medium px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">v1.0 Client-Side</span>
+            Defrag Engine
+            <span class="text-[10px] font-medium px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">v1.1 Auto-Model</span>
           </h1>
           <p class="text-xs text-slate-400">Team Alignment, Brainstorm Clustering & Execution Matrix</p>
         </div>
       </div>
 
-      <!-- BYO API Key -->
-      <div class="flex items-center gap-2">
+      <!-- Model Selector + BYO API Key -->
+      <div class="flex flex-wrap items-center gap-2">
+        <select
+          id="modelSelect"
+          title="Modelo de Gemini"
+          class="bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 max-w-[220px] focus:outline-none focus:border-indigo-500 text-slate-200"
+        >
+          <option value="auto">Auto (Fallback inteligente)</option>
+        </select>
+
+        <button
+          id="refreshModelsBtn"
+          title="Actualizar modelos disponibles para tu API Key"
+          class="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs px-2.5 py-2 rounded-lg transition"
+        >
+          ↻
+        </button>
+
         <div class="relative">
-          <input 
-            type="password" 
-            id="apiKeyInput" 
-            placeholder="Gemini API Key..." 
-            class="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 w-56 focus:outline-none focus:border-indigo-500 text-slate-200 placeholder-slate-500"
+          <input
+            type="password"
+            id="apiKeyInput"
+            placeholder="Gemini API Key..."
+            class="bg-slate-900 border border-slate-700 text-xs rounded-lg pl-3 pr-20 py-2 w-56 focus:outline-none focus:border-indigo-500 text-slate-200 placeholder-slate-500"
           />
           <button id="saveKeyBtn" class="absolute right-1 top-1 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded">
             Guardar
@@ -50,10 +66,10 @@
 
   <!-- Main Content -->
   <main class="max-w-6xl mx-auto px-4 py-8 flex-1 w-full grid grid-cols-1 lg:grid-cols-12 gap-8">
-    
+
     <!-- Left Column: Input Form (5 cols) -->
     <section class="lg:col-span-5 space-y-6">
-      
+
       <!-- Input Switcher -->
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 shadow-sm">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -67,12 +83,12 @@
         <!-- Text Input Mode -->
         <div id="textModeContainer" class="space-y-3">
           <label class="block text-xs font-medium text-slate-300">
-            Notas brutas, transcripción o transcripción suelta de la reunión:
+            Notas brutas o transcripción suelta de la reunión:
           </label>
-          <textarea 
-            id="rawTextContent" 
-            rows="9" 
-            placeholder="Ejemplo: Juan propuso lanzar una landing con test A/B en enero pero Clara dijo que falta validar el tráfico de TikTok. Definimos que Martín arma el prototipo el martes..."
+          <textarea
+            id="rawTextContent"
+            rows="9"
+            placeholder="Ejemplo: Mateo quiere prender Meta Ads el lunes, pero Sofía advierte que falta el copy de la landing..."
             class="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-indigo-500 resize-none font-mono"
           ></textarea>
         </div>
@@ -94,20 +110,20 @@
           </div>
         </div>
 
-        <!-- Context Contextual Prompting -->
+        <!-- Context Prompting -->
         <div class="pt-2">
           <label class="block text-xs font-medium text-slate-300 mb-1">Contexto o meta del equipo (Opcional):</label>
-          <input 
-            type="text" 
-            id="sessionContext" 
+          <input
+            type="text"
+            id="sessionContext"
             placeholder="Ej: Kickoff de campaña Q1 / Lanzamiento de producto"
             class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
           />
         </div>
 
         <!-- Run Button -->
-        <button 
-          id="processBtn" 
+        <button
+          id="processBtn"
           class="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20 disabled:opacity-50 transition"
         >
           <span>Sintetizar & Generar Plan</span>
@@ -117,16 +133,16 @@
           </svg>
         </button>
 
-        <p id="statusMsg" class="text-[11px] text-center text-slate-400 hidden"></p>
+        <p id="statusMsg" class="text-[11px] text-center text-slate-400 hidden break-words"></p>
       </div>
 
       <!-- Quick Specs Card -->
       <div class="bg-slate-900/40 border border-slate-800/80 rounded-xl p-4 text-xs space-y-2 text-slate-400">
-        <div class="font-medium text-slate-300 text-[11px] uppercase tracking-wider">Por qué esta arquitectura es superior:</div>
+        <div class="font-medium text-slate-300 text-[11px] uppercase tracking-wider">Arquitectura del Motor:</div>
         <ul class="space-y-1 list-disc list-inside text-[11px] text-slate-400">
-          <li><strong>Cero servidor:</strong> Tu clave y tus datos no tocan servidores externos.</li>
-          <li><strong>Diarización lógica:</strong> Clasifica aportes por participante y consenso.</li>
-          <li><strong>Formato Notion-Ready:</strong> Exportación directa a tu stack operativo.</li>
+          <li><strong>Cero servidor:</strong> Tu clave y tus datos quedan en tu navegador.</li>
+          <li><strong>Detección de modelos:</strong> Lista los modelos Gemini activos para tu key con fallback automático.</li>
+          <li><strong>Formato Notion-Ready:</strong> Exportación directa en Markdown y JSON.</li>
         </ul>
       </div>
 
@@ -134,10 +150,13 @@
 
     <!-- Right Column: Structured Output (7 cols) -->
     <section class="lg:col-span-7 flex flex-col space-y-6">
-      
+
       <!-- Output Header / Actions -->
-      <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Resultado Estructurado</h2>
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Resultado Estructurado</h2>
+          <span id="usedModelBadge" class="hidden text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-400 font-mono"></span>
+        </div>
         <div class="flex items-center gap-2">
           <button id="copyMdBtn" class="hidden px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-300 transition">
             Copiar en Markdown (Notion)
@@ -162,7 +181,7 @@
 
       <!-- Results View -->
       <div id="resultsContainer" class="space-y-6 hidden flex-1">
-        
+
         <!-- Summary & Participants -->
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
           <div class="flex items-start justify-between gap-4">
@@ -172,7 +191,7 @@
             </div>
           </div>
           <p id="outSummary" class="text-xs text-slate-300 leading-relaxed"></p>
-          
+
           <!-- Participants Chips -->
           <div>
             <div class="text-[11px] font-medium text-slate-400 mb-2">Participantes identificados:</div>
@@ -221,7 +240,7 @@
   </main>
 
   <footer class="border-t border-slate-900 py-4 text-center text-xs text-slate-500">
-    Synapse Architecture • Zero-Server Cost • Built for High-Impact Operations
+    Defrag Architecture • Client-Side BYO-Key • Built for High-Impact Operations
   </footer>
 
   <script>
@@ -230,10 +249,22 @@
     let audioBase64 = null;
     let audioMimeType = null;
     let currentData = null;
+    let availableModels = [];
+
+    // Semilla de respaldo solo si falla el listado automático
+    const FALLBACK_SEED_MODELS = [
+      'models/gemini-3.5-flash-lite',
+      'models/gemini-3.5-flash',
+      'models/gemini-2.5-flash-lite',
+      'models/gemini-2.5-flash',
+      'models/gemini-2.0-flash'
+    ];
 
     // DOM Elements
     const apiKeyInput = document.getElementById('apiKeyInput');
     const saveKeyBtn = document.getElementById('saveKeyBtn');
+    const modelSelect = document.getElementById('modelSelect');
+    const refreshModelsBtn = document.getElementById('refreshModelsBtn');
     const tabText = document.getElementById('tabText');
     const tabAudio = document.getElementById('tabAudio');
     const textModeContainer = document.getElementById('textModeContainer');
@@ -245,19 +276,128 @@
     const processBtn = document.getElementById('processBtn');
     const spinner = document.getElementById('spinner');
     const statusMsg = document.getElementById('statusMsg');
-    
+
     const emptyState = document.getElementById('emptyState');
     const resultsContainer = document.getElementById('resultsContainer');
     const copyMdBtn = document.getElementById('copyMdBtn');
     const downloadJsonBtn = document.getElementById('downloadJsonBtn');
+    const usedModelBadge = document.getElementById('usedModelBadge');
 
-    // Init Key
-    const savedKey = localStorage.getItem('synapse_gemini_key') || '';
-    if (savedKey) apiKeyInput.value = savedKey;
+    function showStatus(text, colorClass = 'text-slate-400') {
+      statusMsg.textContent = text;
+      statusMsg.className = `text-[11px] text-center ${colorClass} break-words`;
+      statusMsg.classList.remove('hidden');
+    }
+
+    // Prioriza los modelos más nuevos y rápidos primero
+    function scoreModel(modelName) {
+      const n = modelName.toLowerCase();
+      let score = 0;
+
+      const versionMatch = n.match(/gemini-(\d+(?:\.\d+)?)/);
+      if (versionMatch) {
+        score += parseFloat(versionMatch[1]) * 100;
+      }
+
+      if (n.includes('flash-lite')) score += 60;
+      else if (n.includes('flash')) score += 50;
+      else if (n.includes('pro')) score += 30;
+
+      if (n.includes('latest')) score += 10;
+      if (n.includes('exp') || n.includes('preview')) score -= 15;
+      if (n.includes('thinking')) score -= 10;
+
+      return score;
+    }
+
+    // Consulta en vivo los modelos Gemini habilitados para esta API Key
+    async function fetchAvailableModels(apiKey) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url);
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Error listando modelos (${res.status}): ${errText}`);
+      }
+
+      const data = await res.json();
+      const excluded = ['embedding', 'imagen', 'veo', 'tts', 'aqa', 'robotics', 'computer-use', 'deep-research', 'image-generation'];
+
+      const filtered = (data.models || []).filter(m => {
+        const name = (m.name || '').toLowerCase();
+        const methods = m.supportedGenerationMethods || [];
+        return (
+          methods.includes('generateContent') &&
+          name.includes('gemini') &&
+          !excluded.some(kw => name.includes(kw))
+        );
+      });
+
+      filtered.sort((a, b) => scoreModel(b.name) - scoreModel(a.name));
+      return filtered;
+    }
+
+    function populateModelSelect(models) {
+      const savedModel = localStorage.getItem('defrag_selected_model') || 'auto';
+      modelSelect.innerHTML = '<option value="auto">Auto (Fallback inteligente)</option>';
+
+      models.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m.name; // ej: "models/gemini-3.5-flash-lite"
+        const shortName = m.name.replace(/^models\//, '');
+        opt.textContent = m.displayName ? `${m.displayName} (${shortName})` : shortName;
+        modelSelect.appendChild(opt);
+      });
+
+      const exists = Array.from(modelSelect.options).some(o => o.value === savedModel);
+      modelSelect.value = exists ? savedModel : 'auto';
+    }
+
+    async function syncModels(apiKey, silent = false) {
+      if (!apiKey) return;
+      if (!silent) showStatus('Consultando modelos activos de tu cuenta...', 'text-indigo-400');
+
+      try {
+        availableModels = await fetchAvailableModels(apiKey);
+        populateModelSelect(availableModels);
+        if (!silent) {
+          showStatus(`Clave guardada · ${availableModels.length} modelos Gemini detectados`, 'text-emerald-400');
+        }
+      } catch (err) {
+        console.error(err);
+        if (!silent) {
+          showStatus('Clave guardada, pero no se pudo listar modelos automáticamente. Se usará la lista de respaldo.', 'text-amber-400');
+        }
+      }
+    }
+
+    // Init Key (compatible con la clave guardada anteriormente)
+    const savedKey = localStorage.getItem('defrag_gemini_key') || localStorage.getItem('synapse_gemini_key') || '';
+    if (savedKey) {
+      apiKeyInput.value = savedKey;
+      syncModels(savedKey, true);
+    }
 
     saveKeyBtn.addEventListener('click', () => {
-      localStorage.setItem('synapse_gemini_key', apiKeyInput.value.trim());
-      showStatus('Clave guardada en tu navegador', 'text-emerald-400');
+      const key = apiKeyInput.value.trim();
+      if (!key) {
+        showStatus('Pegá una API Key antes de guardar.', 'text-amber-400');
+        return;
+      }
+      localStorage.setItem('defrag_gemini_key', key);
+      syncModels(key, false);
+    });
+
+    refreshModelsBtn.addEventListener('click', () => {
+      const key = apiKeyInput.value.trim();
+      if (!key) {
+        showStatus('Ingresá tu API Key primero para actualizar la lista.', 'text-amber-400');
+        return;
+      }
+      syncModels(key, false);
+    });
+
+    modelSelect.addEventListener('change', () => {
+      localStorage.setItem('defrag_selected_model', modelSelect.value);
     });
 
     // Tab Switching
@@ -277,7 +417,7 @@
       textModeContainer.classList.add('hidden');
     });
 
-    // Audio File Reader (Converts locally to Base64)
+    // Audio File Reader (Base64 local)
     audioFileInput.addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -293,10 +433,16 @@
       reader.readAsDataURL(file);
     });
 
-    function showStatus(text, colorClass = 'text-slate-400') {
-      statusMsg.textContent = text;
-      statusMsg.className = `text-[11px] text-center ${colorClass}`;
-      statusMsg.classList.remove('hidden');
+    // Parser JSON defensivo
+    function safeParseJSON(rawText) {
+      let cleaned = (rawText || '').trim();
+      cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+      const firstBrace = cleaned.indexOf('{');
+      const lastBrace = cleaned.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace !== -1) {
+        cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+      }
+      return JSON.parse(cleaned);
     }
 
     // Process Trigger
@@ -318,13 +464,13 @@
       }
 
       setLoading(true);
-      showStatus('Procesando datos con IA...', 'text-indigo-400');
+      showStatus('Procesando datos con Gemini...', 'text-indigo-400');
 
       try {
-        const result = await executeModel(apiKey);
-        currentData = result;
-        renderResults(result);
-        showStatus('¡Plan generado con éxito!', 'text-emerald-400');
+        const { data, usedModel } = await executeWithFallback(apiKey);
+        currentData = data;
+        renderResults(data, usedModel);
+        showStatus(`Plan generado con éxito usando ${usedModel}`, 'text-emerald-400');
         copyMdBtn.classList.remove('hidden');
         downloadJsonBtn.classList.remove('hidden');
       } catch (err) {
@@ -344,8 +490,46 @@
       }
     }
 
-    // Gemini API Direct Client-Side Request
-    async function executeModel(apiKey) {
+    async function callSingleModel(apiKey, modelFullName, systemInstruction, parts) {
+      const normalizedModel = modelFullName.startsWith('models/') ? modelFullName : `models/${modelFullName}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ parts: parts }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.2
+          }
+        })
+      });
+
+      if (!response.ok) {
+        let msg = `HTTP ${response.status}`;
+        try {
+          const errJson = await response.json();
+          if (errJson?.error?.message) msg = `${response.status}: ${errJson.error.message}`;
+        } catch (_) {
+          msg = `${response.status}: ${await response.text()}`;
+        }
+        const error = new Error(msg);
+        error.status = response.status;
+        throw error;
+      }
+
+      const resData = await response.json();
+      const rawText = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) {
+        throw new Error('El modelo devolvió una respuesta vacía.');
+      }
+
+      return safeParseJSON(rawText);
+    }
+
+    async function executeWithFallback(apiKey) {
       const systemInstruction = `
 Sos un Director de Operaciones y Estratega de Producto senior. Tu tarea es analizar transcripciones o grabaciones desordenadas de reuniones y transformarlas en una estructura rigurosa de alineación de equipo y plan de ejecución.
 Debes devolver OBLIGATORIAMENTE un JSON estricto con el siguiente esquema:
@@ -375,10 +559,10 @@ Debes devolver OBLIGATORIAMENTE un JSON estricto con el siguiente esquema:
     "Dudas, desacuerdos no zanjados o preguntas críticas que nadie respondió en la reunión"
   ]
 }
-No devuelvas texto introductorio ni formato markdown con comillas triples en la respuesta; devuelve ÚNICAMENTE el JSON plano.
+No devuelvas texto introductorio ni bloques markdown; devolvé únicamente el JSON plano.
 `;
 
-      let parts = [];
+      const parts = [];
       const userGoal = sessionContext.value.trim() ? `Contexto adicional: ${sessionContext.value.trim()}\n\n` : '';
 
       if (activeMode === 'text') {
@@ -393,41 +577,67 @@ No devuelvas texto introductorio ni formato markdown con comillas triples en la 
         });
       }
 
-      // Endpoint para Gemini Flash
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+      const selected = modelSelect.value;
 
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemInstruction }] },
-          contents: [{ parts: parts }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.2
-          }
-        })
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Error en API (${response.status}): ${errorText}`);
+      // Modo manual: usa solo el modelo elegido en el selector
+      if (selected !== 'auto') {
+        const shortName = selected.replace(/^models\//, '');
+        showStatus(`Ejecutando con ${shortName}...`, 'text-indigo-400');
+        const data = await callSingleModel(apiKey, selected, systemInstruction, parts);
+        return { data, usedModel: shortName };
       }
 
-      const resData = await response.json();
-      const rawText = resData.candidates[0].content.parts[0].text;
-      return JSON.parse(rawText);
+      // Modo Auto: si todavía no tenemos modelos cargados, los buscamos primero
+      if (availableModels.length === 0) {
+        try {
+          availableModels = await fetchAvailableModels(apiKey);
+          populateModelSelect(availableModels);
+        } catch (err) {
+          console.warn('No se pudo listar modelos en vivo, usando semilla de respaldo:', err);
+        }
+      }
+
+      const candidates = availableModels.length > 0
+        ? availableModels.slice(0, 6).map(m => m.name)
+        : FALLBACK_SEED_MODELS;
+
+      let lastError = null;
+
+      for (let i = 0; i < candidates.length; i++) {
+        const candidate = candidates[i];
+        const shortName = candidate.replace(/^models\//, '');
+        showStatus(`Probando ${shortName} (${i + 1}/${candidates.length})...`, 'text-indigo-400');
+
+        try {
+          const data = await callSingleModel(apiKey, candidate, systemInstruction, parts);
+          return { data, usedModel: shortName };
+        } catch (err) {
+          lastError = err;
+          console.warn(`Falló ${shortName}:`, err.message);
+
+          // Si la API Key es inválida o no tiene permisos, cortamos sin seguir probando
+          if (err.status === 401 || err.status === 403) {
+            throw err;
+          }
+        }
+      }
+
+      throw lastError || new Error('Ningún modelo disponible pudo completar la solicitud.');
     }
 
     // Render Logic
-    function renderResults(data) {
+    function renderResults(data, usedModel) {
       emptyState.classList.add('hidden');
       resultsContainer.classList.remove('hidden');
+
+      if (usedModel) {
+        usedModelBadge.textContent = usedModel;
+        usedModelBadge.classList.remove('hidden');
+      }
 
       document.getElementById('outTitle').textContent = data.titulo_sesion || 'Sesión de Trabajo';
       document.getElementById('outSummary').textContent = data.resumen_ejecutivo || '';
 
-      // Color Palette Map
       const colorStyles = {
         blue: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
         violet: 'bg-violet-500/10 text-violet-400 border-violet-500/20',
@@ -461,9 +671,9 @@ No devuelvas texto introductorio ni formato markdown con comillas triples en la 
         const card = document.createElement('div');
         card.className = 'p-3.5 rounded-lg bg-slate-950/60 border border-slate-800 space-y-2';
         card.innerHTML = `
-          <div class="flex items-center justify-between text-xs">
+          <div class="flex items-center justify-between text-xs gap-2">
             <span class="font-semibold text-white">${idea.concepto}</span>
-            <span class="text-[10px] px-2 py-0.5 rounded border ${statusClass}">${idea.estado}</span>
+            <span class="text-[10px] px-2 py-0.5 rounded border whitespace-nowrap ${statusClass}">${idea.estado}</span>
           </div>
           <p class="text-[11px] text-slate-400">Propuesto por: <span class="text-slate-300 font-medium">${idea.autor_nombre}</span></p>
           <ul class="list-disc list-inside text-xs text-slate-400 space-y-0.5">
@@ -508,21 +718,21 @@ No devuelvas texto introductorio ni formato markdown con comillas triples en la 
       let md = `# ${currentData.titulo_sesion}\n\n`;
       md += `**Resumen Ejecutivo:** ${currentData.resumen_ejecutivo}\n\n`;
       md += `## Participantes\n`;
-      currentData.participantes.forEach(p => {
+      (currentData.participantes || []).forEach(p => {
         md += `- **${p.nombre}** (${p.rol})\n`;
       });
       md += `\n## Matriz de Ideas y Consenso\n`;
-      currentData.matriz_ideas.forEach(i => {
+      (currentData.matriz_ideas || []).forEach(i => {
         md += `### ${i.concepto} [${i.estado}]\n`;
         md += `- **Propuesto por:** ${i.autor_nombre}\n`;
-        i.puntos_clave.forEach(pt => md += `  - ${pt}\n`);
+        (i.puntos_clave || []).forEach(pt => md += `  - ${pt}\n`);
       });
       md += `\n## Plan de Acción Inmediato\n`;
-      currentData.plan_accion.forEach(a => {
+      (currentData.plan_accion || []).forEach(a => {
         md += `- [ ] **${a.tarea}** | Asignado: @${a.responsable} | Prioridad: ${a.prioridad} | *Cierre:* ${a.criterio_cierre}\n`;
       });
       md += `\n## Puntos Ciegos y Riesgos\n`;
-      currentData.puntos_ciegos_y_riesgos.forEach(g => {
+      (currentData.puntos_ciegos_y_riesgos || []).forEach(g => {
         md += `- ⚠️ ${g}\n`;
       });
 
@@ -539,7 +749,7 @@ No devuelvas texto introductorio ni formato markdown con comillas triples en la 
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `synapse-${Date.now()}.json`;
+      a.download = `defrag-${Date.now()}.json`;
       a.click();
     });
   </script>
