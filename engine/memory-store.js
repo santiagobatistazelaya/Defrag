@@ -1,4 +1,4 @@
-// engine/memory-store.js — Defrag 2.0 Local-First Cortical Storage (IndexedDB + Sample Mind)
+// engine/memory-store.js — Defrag 2.0 Local-First Cortical Storage (IndexedDB + Private Cloud Sync)
 (function (global) {
   'use strict';
 
@@ -6,6 +6,7 @@
   const DB_VERSION = 1;
   const STORE_MEMORIES = 'memories';
   const STORE_PLANS = 'plans';
+  const PIN_STORAGE_KEY = 'defrag_cloud_vault_pin';
 
   const SEGMENTS = [
     { id: 'Work', color: '#4f86f7', accent: '#7dd3fc' },
@@ -24,6 +25,10 @@
 
   function daysAgo(days, hourOffset = 0) {
     return Date.now() - days * 86400000 - hourOffset * 3600000;
+  }
+
+  function isSampleId(id) {
+    return typeof id === 'string' && (/^mem_s\d+$/.test(id) || /^plan_s\d+$/.test(id));
   }
 
   function buildSampleData() {
@@ -196,7 +201,7 @@
         cognitive_load: 'medium',
         source: 'text'
       }
-    ];
+    ].map((m) => Object.assign({}, m, { updatedAt: m.createdAt }));
 
     const plans = [
       {
@@ -259,7 +264,7 @@
         status: 'open',
         completedAt: null
       }
-    ];
+    ].map((p) => Object.assign({}, p, { updatedAt: p.createdAt }));
 
     return { memories, plans };
   }
@@ -329,12 +334,75 @@
     });
   }
 
+  function itemUpdatedAt(item) {
+    if (!item) return 0;
+    return Number(item.updatedAt) || Number(item.completedAt) || Number(item.createdAt) || 0;
+  }
+
   class CorticalMemoryStore {
     constructor() {
       this.db = null;
       this.memories = [];
       this.plans = [];
       this.useFallback = false;
+      this.cloudPin = this._readSavedPin();
+      this.syncStatus = {
+        connected: Boolean(this.cloudPin),
+        state: this.cloudPin ? 'idle' : 'local',
+        lastSyncedAt: null,
+        error: null
+      };
+      this._syncListeners = [];
+    }
+
+    _readSavedPin() {
+      try {
+        if (typeof localStorage === 'undefined') return '';
+        return (localStorage.getItem(PIN_STORAGE_KEY) || '').trim();
+      } catch {
+        return '';
+      }
+    }
+
+    _savePin(pin) {
+      this.cloudPin = String(pin || '').trim();
+      try {
+        if (typeof localStorage !== 'undefined') {
+          if (this.cloudPin) localStorage.setItem(PIN_STORAGE_KEY, this.cloudPin);
+          else localStorage.removeItem(PIN_STORAGE_KEY);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    isCloudConnected() {
+      return Boolean(this.cloudPin);
+    }
+
+    getCloudStatus() {
+      return Object.assign({}, this.syncStatus);
+    }
+
+    onSyncStatus(cb) {
+      if (typeof cb === 'function') {
+        this._syncListeners.push(cb);
+        cb(this.getCloudStatus());
+      }
+    }
+
+    _emitSyncStatus(patch) {
+      this.syncStatus = Object.assign({}, this.syncStatus, patch, {
+        connected: Boolean(this.cloudPin)
+      });
+      const snapshot = this.getCloudStatus();
+      for (const cb of this._syncListeners) {
+        try {
+          cb(snapshot);
+        } catch {
+          // ignore listener errors
+        }
+      }
     }
 
     async init() {
@@ -348,11 +416,10 @@
         this._loadFallback();
       }
 
-      // First-time visit: load the 14-day sample mind automatically so the neuron is alive immediately
-      const seededFlag = localStorage.getItem('defrag_v2_seeded');
+      const seededFlag = typeof localStorage !== 'undefined' && localStorage.getItem('defrag_v2_seeded');
       if (this.memories.length === 0 && !seededFlag) {
-        await this.loadSampleMind();
-        localStorage.setItem('defrag_v2_seeded', '1');
+        await this.loadSampleMind({ skipCloud: true });
+        if (typeof localStorage !== 'undefined') localStorage.setItem('defrag_v2_seeded', '1');
       }
 
       this._sortInMemory();
@@ -390,11 +457,179 @@
       }
     }
 
+    async _persistAllLocal() {
+      if (!this.useFallback && this.db) {
+        await clearStore(this.db, STORE_MEMORIES);
+        await clearStore(this.db, STORE_PLANS);
+        for (const m of this.memories) {
+          await putItem(this.db, STORE_MEMORIES, m);
+        }
+        for (const p of this.plans) {
+          await putItem(this.db, STORE_PLANS, p);
+        }
+      }
+      this._saveFallback();
+    }
+
+    async _cloudRequest(method, body, pinOverride) {
+      const pin = String(pinOverride !== undefined ? pinOverride : this.cloudPin).trim();
+      if (!pin) throw new Error('Missing vault PIN.');
+      const opts = {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-defrag-pin': pin
+        }
+      };
+      if (body !== undefined && method !== 'GET') {
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch('/api/sync', opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        const err = new Error(data.error || ('HTTP ' + res.status));
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    }
+
+    _pushInBackground(payload) {
+      if (!this.cloudPin) return;
+      this._emitSyncStatus({ state: 'syncing', error: null });
+      this._cloudRequest('POST', payload)
+        .then(() => {
+          this._emitSyncStatus({ state: 'synced', lastSyncedAt: Date.now(), error: null });
+        })
+        .catch((err) => {
+          this._emitSyncStatus({ state: 'error', error: err.message || 'Sync error' });
+        });
+    }
+
+    disconnectCloud() {
+      this._savePin('');
+      this._emitSyncStatus({ state: 'local', lastSyncedAt: null, error: null });
+    }
+
+    async connectAndSync(pin) {
+      const cleanPin = String(pin || '').trim();
+      if (!cleanPin) throw new Error('Enter your vault PIN.');
+      const result = await this.syncNow(cleanPin);
+      this._savePin(cleanPin);
+      this._emitSyncStatus({ state: 'synced', lastSyncedAt: Date.now(), error: null });
+      return result;
+    }
+
+    async syncNow(pinOverride) {
+      const activePin = String(pinOverride !== undefined ? pinOverride : this.cloudPin).trim();
+      if (!activePin) {
+        this._emitSyncStatus({ state: 'local', error: null });
+        return { changed: false, memories: this.memories.length, plans: this.plans.length };
+      }
+
+      this._emitSyncStatus({ state: 'syncing', error: null });
+      try {
+        const remote = await this._cloudRequest('GET', undefined, activePin);
+        const remoteMemories = Array.isArray(remote.memories) ? remote.memories : [];
+        const remotePlans = Array.isArray(remote.plans) ? remote.plans : [];
+
+        const localOnlySample =
+          this.memories.length > 0 &&
+          this.memories.every((m) => isSampleId(m.id)) &&
+          this.plans.every((p) => isSampleId(p.id));
+
+        const remoteHasData = remoteMemories.length > 0 || remotePlans.length > 0;
+
+        let mergedMemories = [];
+        let mergedPlans = [];
+        let toPushMemories = [];
+        let toPushPlans = [];
+        let localChanged = false;
+
+        if (remoteHasData && localOnlySample) {
+          // Fresh device connecting to an existing cloud vault: replace default sample mind with cloud data
+          mergedMemories = remoteMemories.slice();
+          mergedPlans = remotePlans.slice();
+          localChanged = true;
+        } else {
+          // Bidirectional merge by ID using updatedAt
+          const memMap = new Map();
+          for (const rm of remoteMemories) {
+            memMap.set(rm.id, rm);
+          }
+          for (const lm of this.memories) {
+            const existing = memMap.get(lm.id);
+            if (!existing) {
+              memMap.set(lm.id, lm);
+              toPushMemories.push(lm);
+            } else if (itemUpdatedAt(lm) > itemUpdatedAt(existing)) {
+              memMap.set(lm.id, lm);
+              toPushMemories.push(lm);
+            }
+          }
+          mergedMemories = Array.from(memMap.values());
+
+          const planMap = new Map();
+          for (const rp of remotePlans) {
+            planMap.set(rp.id, rp);
+          }
+          for (const lp of this.plans) {
+            const existing = planMap.get(lp.id);
+            if (!existing) {
+              planMap.set(lp.id, lp);
+              toPushPlans.push(lp);
+            } else if (itemUpdatedAt(lp) > itemUpdatedAt(existing)) {
+              planMap.set(lp.id, lp);
+              toPushPlans.push(lp);
+            }
+          }
+          mergedPlans = Array.from(planMap.values());
+
+          if (
+            mergedMemories.length !== this.memories.length ||
+            mergedPlans.length !== this.plans.length ||
+            remoteHasData
+          ) {
+            localChanged = true;
+          }
+        }
+
+        if (localChanged) {
+          this.memories = mergedMemories;
+          this.plans = mergedPlans;
+          this._sortInMemory();
+          await this._persistAllLocal();
+          if (typeof localStorage !== 'undefined') localStorage.setItem('defrag_v2_seeded', '1');
+        }
+
+        if (toPushMemories.length > 0 || toPushPlans.length > 0) {
+          await this._cloudRequest(
+            'POST',
+            { action: 'upsert', memories: toPushMemories, plans: toPushPlans },
+            activePin
+          );
+        }
+
+        this._emitSyncStatus({ state: 'synced', lastSyncedAt: Date.now(), error: null });
+        return {
+          changed: localChanged,
+          pushedMemories: toPushMemories.length,
+          pushedPlans: toPushPlans.length,
+          memories: this.memories.length,
+          plans: this.plans.length
+        };
+      } catch (err) {
+        this._emitSyncStatus({ state: 'error', error: err.message || 'Sync failed.' });
+        throw err;
+      }
+    }
+
     async addEncodedMemory(encoded, source = 'voice') {
       const now = Date.now();
       const memory = {
         id: uid('mem'),
         createdAt: now,
+        updatedAt: now,
         segment: encoded.segment || 'Ideas',
         title: encoded.title || 'Encoded trace',
         transcript: encoded.transcript || '',
@@ -416,6 +651,7 @@
           text: p.text,
           timeframe: p.timeframe || '',
           createdAt: now,
+          updatedAt: now,
           status: 'open',
           completedAt: null
         });
@@ -435,18 +671,33 @@
       this._sortInMemory();
       this._saveFallback();
 
+      this._pushInBackground({
+        action: 'upsert',
+        memories: [memory],
+        plans: createdPlans
+      });
+
       return { memory, plans: createdPlans };
     }
 
     async setPlanStatus(planId, status) {
       const plan = this.plans.find((p) => p.id === planId);
       if (!plan) return null;
+      const now = Date.now();
       plan.status = status;
-      plan.completedAt = status === 'done' ? Date.now() : null;
+      plan.completedAt = status === 'done' ? now : null;
+      plan.updatedAt = now;
       if (!this.useFallback && this.db) {
         await putItem(this.db, STORE_PLANS, plan);
       }
       this._saveFallback();
+
+      this._pushInBackground({
+        action: 'upsert',
+        memories: [],
+        plans: [plan]
+      });
+
       return plan;
     }
 
@@ -461,9 +712,14 @@
         }
       }
       this._saveFallback();
+
+      this._pushInBackground({
+        action: 'delete_memory',
+        memoryId
+      });
     }
 
-    async clearAll() {
+    async clearAll(opts = {}) {
       this.memories = [];
       this.plans = [];
       if (!this.useFallback && this.db) {
@@ -471,24 +727,35 @@
         await clearStore(this.db, STORE_PLANS);
       }
       this._saveFallback();
-      localStorage.setItem('defrag_v2_seeded', '1');
+      if (typeof localStorage !== 'undefined') localStorage.setItem('defrag_v2_seeded', '1');
+
+      if (!opts.skipCloud) {
+        this._pushInBackground({ action: 'clear_all' });
+      }
     }
 
-    async loadSampleMind() {
-      await this.clearAll();
+    async loadSampleMind(opts = {}) {
+      await this.clearAll({ skipCloud: true });
       const sample = buildSampleData();
       this.memories = sample.memories;
       this.plans = sample.plans;
-      if (!this.useFallback && this.db) {
-        for (const m of this.memories) {
-          await putItem(this.db, STORE_MEMORIES, m);
-        }
-        for (const p of this.plans) {
-          await putItem(this.db, STORE_PLANS, p);
-        }
-      }
+      await this._persistAllLocal();
       this._sortInMemory();
-      this._saveFallback();
+
+      if (!opts.skipCloud && this.cloudPin) {
+        this._emitSyncStatus({ state: 'syncing', error: null });
+        this._cloudRequest('POST', { action: 'clear_all' })
+          .then(() =>
+            this._cloudRequest('POST', {
+              action: 'upsert',
+              memories: this.memories,
+              plans: this.plans
+            })
+          )
+          .then(() => this._emitSyncStatus({ state: 'synced', lastSyncedAt: Date.now(), error: null }))
+          .catch((err) => this._emitSyncStatus({ state: 'error', error: err.message || 'Sync failed.' }));
+      }
+
       return { memories: this.memories, plans: this.plans };
     }
 
@@ -511,19 +778,25 @@
       if (!Array.isArray(parsed.memories) || !Array.isArray(parsed.plans)) {
         throw new Error('Invalid Defrag backup file.');
       }
-      await this.clearAll();
-      this.memories = parsed.memories;
-      this.plans = parsed.plans;
-      if (!this.useFallback && this.db) {
-        for (const m of this.memories) {
-          await putItem(this.db, STORE_MEMORIES, m);
-        }
-        for (const p of this.plans) {
-          await putItem(this.db, STORE_PLANS, p);
-        }
-      }
+      await this.clearAll({ skipCloud: true });
+      this.memories = parsed.memories.map((m) => Object.assign({}, m, { updatedAt: itemUpdatedAt(m) || Date.now() }));
+      this.plans = parsed.plans.map((p) => Object.assign({}, p, { updatedAt: itemUpdatedAt(p) || Date.now() }));
+      await this._persistAllLocal();
       this._sortInMemory();
-      this._saveFallback();
+
+      if (this.cloudPin) {
+        this._emitSyncStatus({ state: 'syncing', error: null });
+        this._cloudRequest('POST', { action: 'clear_all' })
+          .then(() =>
+            this._cloudRequest('POST', {
+              action: 'upsert',
+              memories: this.memories,
+              plans: this.plans
+            })
+          )
+          .then(() => this._emitSyncStatus({ state: 'synced', lastSyncedAt: Date.now(), error: null }))
+          .catch((err) => this._emitSyncStatus({ state: 'error', error: err.message || 'Sync failed.' }));
+      }
     }
   }
 
