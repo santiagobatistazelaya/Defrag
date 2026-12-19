@@ -816,6 +816,83 @@
       margin-top: 8px;
     }
 
+    .cloud-box {
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      padding: 8px 9px;
+      background: rgba(6, 11, 22, 0.55);
+      margin-bottom: 10px;
+    }
+
+    .cloud-status-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-2);
+      margin-bottom: 7px;
+      word-break: break-word;
+    }
+
+    .cloud-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-3);
+      flex-shrink: 0;
+    }
+
+    .cloud-dot.synced {
+      background: var(--mint);
+      box-shadow: 0 0 6px rgba(94, 234, 212, 0.55);
+    }
+
+    .cloud-dot.syncing {
+      background: var(--ice);
+      animation: blinkPulse 0.85s infinite;
+    }
+
+    .cloud-dot.error {
+      background: var(--danger);
+    }
+
+    .cloud-input-row {
+      display: flex;
+      gap: 5px;
+      margin-bottom: 6px;
+    }
+
+    .cloud-pin-input {
+      flex: 1;
+      min-width: 0;
+      background: var(--bg-void);
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      padding: 4px 7px;
+      color: var(--text-1);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      outline: none;
+    }
+
+    .cloud-pin-input:focus {
+      border-color: var(--line-strong);
+    }
+
+    .cloud-pin-input::placeholder {
+      color: var(--text-3);
+    }
+
+    .cloud-actions {
+      display: flex;
+      gap: 5px;
+    }
+
+    .cloud-actions .flat-btn {
+      flex: 1;
+    }
+
     /* BOTTOM COMMAND DOCK (Listen + Inline Note Capture) */
     .bottom-dock {
       display: flex;
@@ -1126,6 +1203,27 @@
               <input type="checkbox" id="ctrl-show-pulses" checked />
             </label>
 
+            <div class="section-label"><span id="lbl-cloud-sync">CLOUD SYNC</span></div>
+            <div class="cloud-box">
+              <div class="cloud-status-row">
+                <span class="cloud-dot" id="cloud-status-dot"></span>
+                <span id="cloud-status-text">local only</span>
+              </div>
+              <div class="cloud-input-row" id="cloud-pin-row">
+                <input
+                  type="password"
+                  class="cloud-pin-input"
+                  id="input-cloud-pin"
+                  placeholder="vault PIN..."
+                  autocomplete="off"
+                />
+              </div>
+              <div class="cloud-actions">
+                <button type="button" class="flat-btn" id="btn-cloud-sync">connect</button>
+                <button type="button" class="flat-btn" id="btn-cloud-disconnect" style="display:none;">disconnect</button>
+              </div>
+            </div>
+
             <div class="section-label"><span id="lbl-vault">MEMORY VAULT</span></div>
             <div class="vault-grid">
               <button type="button" class="flat-btn" id="btn-rewire">rewire (W)</button>
@@ -1212,7 +1310,16 @@
           daysAgo: (d) => (d === 0 ? 'Today' : d === 1 ? 'Yesterday' : `${d} days ago`),
           deleteTrace: 'delete',
           confirmClear: 'Clear all stored memories and plans from this browser?',
-          micDenied: 'Microphone permission denied. You can still type on the right.'
+          micDenied: 'Microphone permission denied. You can still type on the right.',
+          cloudSection: 'CLOUD SYNC',
+          cloudLocal: 'local only (this browser)',
+          cloudSyncing: 'syncing...',
+          cloudSynced: (time) => `synced · ${time}`,
+          cloudConnect: 'connect',
+          cloudSyncNow: 'sync now',
+          cloudDisconnect: 'disconnect',
+          cloudPinPlaceholder: 'vault PIN...',
+          cloudConnectedNotice: 'Cloud vault connected & synced.'
         },
         es: {
           subtitleTracts: 'temas conectados por pensamientos compartidos · más grueso = más densidad',
@@ -1256,7 +1363,16 @@
           daysAgo: (d) => (d === 0 ? 'Hoy' : d === 1 ? 'Ayer' : `Hace ${d} días`),
           deleteTrace: 'borrar',
           confirmClear: '¿Borrar todas las memorias y planes guardados en este navegador?',
-          micDenied: 'Permiso de micrófono denegado. Podés escribir a la derecha.'
+          micDenied: 'Permiso de micrófono denegado. Podés escribir a la derecha.',
+          cloudSection: 'NUBE PRIVADA',
+          cloudLocal: 'solo local (este navegador)',
+          cloudSyncing: 'sincronizando...',
+          cloudSynced: (time) => `sincronizado · ${time}`,
+          cloudConnect: 'conectar',
+          cloudSyncNow: 'sincronizar',
+          cloudDisconnect: 'desconectar',
+          cloudPinPlaceholder: 'clave de bóveda...',
+          cloudConnectedNotice: 'Bóveda en la nube conectada y sincronizada.'
         },
         fr: {
           subtitleTracts: 'sujets reliés par pensées partagées · plus épais = plus dense',
@@ -1300,7 +1416,16 @@
           daysAgo: (d) => (d === 0 ? 'Aujourd’hui' : d === 1 ? 'Hier' : `Il y a ${d} j`),
           deleteTrace: 'supprimer',
           confirmClear: 'Effacer toutes les mémoires et plans de ce navigateur ?',
-          micDenied: 'Micro refusé. Tu peux écrire à droite.'
+          micDenied: 'Micro refusé. Tu peux écrire à droite.',
+          cloudSection: 'SYNCHRO CLOUD',
+          cloudLocal: 'local uniquement',
+          cloudSyncing: 'synchronisation...',
+          cloudSynced: (time) => `synchronisé · ${time}`,
+          cloudConnect: 'connecter',
+          cloudSyncNow: 'synchroniser',
+          cloudDisconnect: 'déconnecter',
+          cloudPinPlaceholder: 'code coffre...',
+          cloudConnectedNotice: 'Coffre cloud connecté et synchronisé.'
         }
       };
 
@@ -1337,6 +1462,81 @@
           .replace(/"/g, '&quot;');
       }
 
+      function renderCloudStatus(status) {
+        const dict = t();
+        const dot = document.getElementById('cloud-status-dot');
+        const text = document.getElementById('cloud-status-text');
+        const pinRow = document.getElementById('cloud-pin-row');
+        const syncBtn = document.getElementById('btn-cloud-sync');
+        const discBtn = document.getElementById('btn-cloud-disconnect');
+        if (!dot || !text || !syncBtn || !discBtn) return;
+
+        dot.classList.remove('synced', 'syncing', 'error');
+        const st = status || store.getCloudStatus();
+
+        if (!st.connected) {
+          pinRow.style.display = 'flex';
+          discBtn.style.display = 'none';
+          syncBtn.textContent = dict.cloudConnect;
+          if (st.state === 'error' && st.error) {
+            dot.classList.add('error');
+            text.textContent = st.error;
+          } else {
+            text.textContent = dict.cloudLocal;
+          }
+          return;
+        }
+
+        pinRow.style.display = 'none';
+        discBtn.style.display = 'inline-block';
+        syncBtn.textContent = dict.cloudSyncNow;
+
+        if (st.state === 'syncing') {
+          dot.classList.add('syncing');
+          text.textContent = dict.cloudSyncing;
+        } else if (st.state === 'error') {
+          dot.classList.add('error');
+          text.textContent = st.error || 'Sync error';
+        } else {
+          dot.classList.add('synced');
+          const timeStr = st.lastSyncedAt
+            ? new Date(st.lastSyncedAt).toLocaleTimeString(uiLang === 'es' ? 'es-UY' : uiLang === 'fr' ? 'fr-FR' : 'en-US', {
+                hour: '2-digit',
+                minute: '2-digit'
+              })
+            : 'ready';
+          text.textContent = dict.cloudSynced(timeStr);
+        }
+      }
+
+      async function handleCloudSyncClick() {
+        const syncBtn = document.getElementById('btn-cloud-sync');
+        const pinInput = document.getElementById('input-cloud-pin');
+        if (!syncBtn) return;
+        syncBtn.disabled = true;
+        try {
+          if (store.isCloudConnected()) {
+            const res = await store.syncNow();
+            if (res && res.changed) renderAllUI();
+          } else {
+            const pin = (pinInput && pinInput.value ? pinInput.value : '').trim();
+            if (!pin) {
+              if (pinInput) pinInput.focus();
+              return;
+            }
+            await store.connectAndSync(pin);
+            if (pinInput) pinInput.value = '';
+            renderAllUI();
+            setDockStatus(t().cloudConnectedNotice, 'active');
+          }
+        } catch (err) {
+          setDockStatus(err.message || 'Cloud sync failed.', 'error');
+        } finally {
+          syncBtn.disabled = false;
+          renderCloudStatus(store.getCloudStatus());
+        }
+      }
+
       function setDockStatus(msg, state = 'idle') {
         const el = document.getElementById('dock-status');
         el.textContent = msg;
@@ -1368,6 +1568,10 @@
         document.getElementById('lbl-just-encoded').textContent = dict.latestTrace;
         document.getElementById('lbl-open-plans').textContent = dict.openPlans;
         document.getElementById('btn-delete-node').textContent = dict.deleteTrace;
+        document.getElementById('lbl-cloud-sync').textContent = dict.cloudSection;
+        document.getElementById('input-cloud-pin').placeholder = dict.cloudPinPlaceholder;
+        document.getElementById('btn-cloud-disconnect').textContent = dict.cloudDisconnect;
+        renderCloudStatus(store.getCloudStatus());
 
         if (!isRecording && !isEncoding) {
           document.getElementById('btn-record-label').textContent = dict.listenBtn;
@@ -1984,6 +2188,18 @@
             e.target.value = '';
           }
         });
+        document.getElementById('btn-cloud-sync').addEventListener('click', handleCloudSyncClick);
+        document.getElementById('input-cloud-pin').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            handleCloudSyncClick();
+          }
+        });
+        document.getElementById('btn-cloud-disconnect').addEventListener('click', () => {
+          store.disconnectCloud();
+          renderCloudStatus(store.getCloudStatus());
+        });
+
         document.getElementById('btn-clear-all').addEventListener('click', async () => {
           if (!confirm(t().confirmClear)) return;
           await store.clearAll();
@@ -2023,8 +2239,30 @@
           onSelect: (node) => openInspector(node)
         });
         bindUIEvents();
+        store.onSyncStatus((status) => renderCloudStatus(status));
         await store.init();
         applyLanguage();
+
+        if (store.isCloudConnected()) {
+          store.syncNow()
+            .then((res) => {
+              if (res && res.changed) renderAllUI();
+            })
+            .catch(() => {});
+        }
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState !== 'visible' || !store.isCloudConnected()) return;
+          const st = store.getCloudStatus();
+          if (st.state === 'syncing') return;
+          if (!st.lastSyncedAt || Date.now() - st.lastSyncedAt > 30000) {
+            store.syncNow()
+              .then((res) => {
+                if (res && res.changed) renderAllUI();
+              })
+              .catch(() => {});
+          }
+        });
       }
 
       boot();
