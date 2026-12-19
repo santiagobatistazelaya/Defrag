@@ -3,6 +3,9 @@
   "functions": {
     "api/encode.js": {
       "maxDuration": 30
+    },
+    "api/retrieve.js": {
+      "maxDuration": 30
     }
   }
 }
