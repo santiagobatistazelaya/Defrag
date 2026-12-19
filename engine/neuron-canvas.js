@@ -133,12 +133,15 @@
       this.memories = [];
       this.plans = [];
       this.searchQuery = '';
+      this.retrievedMemoryIds = new Set();
+      this.retrievedMemoryOrder = [];
+      this.retrievedPlanIds = new Set();
       this.visibleSegments = new Set([
         'Work', 'Ideas', 'People', 'Learning', 'Health', 'Appointments', 'Finance', 'Personal'
       ]);
 
       this.settings = {
-        mode: 'tracts',
+        mode: 'tracts', // 'tracts' | 'neuron'
         palette: 'white-matter',
         glow: 0.55,
         spineSize: 1.0,
@@ -301,6 +304,20 @@
       this.searchQuery = String(q || '').trim().toLowerCase();
     }
 
+    setRetrievedTrail(memoryIds = [], planIds = []) {
+      const memArr = Array.isArray(memoryIds) ? memoryIds.filter(Boolean) : [];
+      const planArr = Array.isArray(planIds) ? planIds.filter(Boolean) : [];
+      this.retrievedMemoryOrder = memArr.slice();
+      this.retrievedMemoryIds = new Set(memArr);
+      this.retrievedPlanIds = new Set(planArr);
+    }
+
+    clearRetrievedTrail() {
+      this.retrievedMemoryOrder = [];
+      this.retrievedMemoryIds.clear();
+      this.retrievedPlanIds.clear();
+    }
+
     setMode(mode) {
       if (mode === 'tracts' || mode === 'neuron') {
         this.settings.mode = mode;
@@ -343,7 +360,19 @@
       return PALETTES[this.settings.palette] || PALETTES['white-matter'];
     }
 
+    _hasRetrievedTrail() {
+      return this.retrievedMemoryIds.size > 0 || this.retrievedPlanIds.size > 0;
+    }
+
+    _hasActiveFilter() {
+      return Boolean(this.searchQuery) || this._hasRetrievedTrail();
+    }
+
     _matchesSearch(node) {
+      if (this._hasRetrievedTrail()) {
+        if (node.type === 'plan') return this.retrievedPlanIds.has(node.id);
+        return this.retrievedMemoryIds.has(node.id);
+      }
       if (!this.searchQuery) return true;
       const q = this.searchQuery;
       if (node.type === 'plan') {
@@ -366,6 +395,9 @@
       this._buildNeuronGeometry();
     }
 
+    // =========================================================================
+    // MODE 1: WHITE-MATTER CONNECTOME ("tracts")
+    // =========================================================================
     _buildTractsGeometry() {
       const hubs = [];
       const filaments = [];
@@ -384,6 +416,7 @@
       const n = Math.max(1, segmentNames.length);
       const radius = 175;
 
+      // Fibonacci sphere placement so hubs form a crisp 3D polyhedral connectome shell
       segmentNames.forEach((segName, i) => {
         const items = grouped.get(segName).slice().sort((a, b) => a.createdAt - b.createdAt);
         const rng = seededRandom(hashString(`hub:${segName}:${this.state.rewireSeed}`));
@@ -406,6 +439,7 @@
         };
         hubs.push(hub);
 
+        // Organic outward dendritic tendrils (fine branching hairs off each hub)
         const len = Math.hypot(hx, hy, hz) || 1;
         const nx = hx / len;
         const ny = hy / len;
@@ -438,6 +472,7 @@
             alpha: 0.16 + tRng() * 0.22
           });
 
+          // Tiny fork off the midpoint
           if (tRng() > 0.35 && pts.length >= 3) {
             const forkStart = pts[2];
             const forkPts = [
@@ -461,6 +496,7 @@
           }
         }
 
+        // Place individual memory spines clustered around the hub & inner shell
         items.forEach((mem, mIdx) => {
           const mRng = seededRandom(hashString(`tspine:${mem.id}:${this.state.rewireSeed}`));
           const ang = mRng() * Math.PI * 2;
@@ -489,12 +525,14 @@
         });
       });
 
+      // White-matter fiber bundles connecting every pair of hubs (thicker/more strands for closer/richer links)
       for (let i = 0; i < hubs.length; i++) {
         for (let j = i + 1; j < hubs.length; j++) {
           const a = hubs[i];
           const b = hubs[j];
           const pairRng = seededRandom(hashString(`tract:${a.segment}:${b.segment}:${this.state.rewireSeed}`));
 
+          // Compute semantic affinity (shared concepts + combined volume)
           const conceptsA = new Set(a.items.flatMap((m) => (m.concepts || []).map((c) => c.toLowerCase())));
           let shared = 0;
           for (const m of b.items) {
@@ -508,6 +546,7 @@
           const midY = (a.y + b.y) * 0.5;
           const midZ = (a.z + b.z) * 0.5;
 
+          // Pull bundle gently toward or around the center for that signature neural web weave
           const pull = 0.28 + pairRng() * 0.42;
           const bundleCtrlX = midX * pull + (pairRng() - 0.5) * 48;
           const bundleCtrlY = midY * pull + (pairRng() - 0.5) * 48;
@@ -545,8 +584,9 @@
         }
       }
 
+      // Open Plans suspended gently in the lower inner tract space
       const openPlans = this.plans.filter((p) => p.status === 'open');
-      openPlans.forEach((plan) => {
+      openPlans.forEach((plan, idx) => {
         const hostHub = hubs.find((h) => h.segment === plan.segment) || hubs[0] || { x: 0, y: 0, z: 0 };
         const pRng = seededRandom(hashString(`tplan:${plan.id}:${this.state.rewireSeed}`));
         const px = hostHub.x * 0.62 + (pRng() - 0.5) * 44;
@@ -568,6 +608,9 @@
       this.tractsGeo = { hubs, filaments, tendrils, spines, terminals };
     }
 
+    // =========================================================================
+    // MODE 2: FINE FRACTAL BIOLOGICAL NEURON ("neuron")
+    // =========================================================================
     _buildNeuronGeometry() {
       const soma = { x: 0, y: 55, z: 0 };
       const branches = [];
@@ -592,11 +635,12 @@
         }
       }
 
+      // Wide fan spread so dendritic trees & labels never crowd or collide
       segmentNames.forEach((segName, segIdx) => {
         const items = grouped.get(segName).slice().sort((a, b) => a.createdAt - b.createdAt);
         const rng = seededRandom(hashString(`nseg:${segName}`));
 
-        const fanNorm = totalSegs === 1 ? 0 : (segIdx / (totalSegs - 1)) * 2 - 1;
+        const fanNorm = totalSegs === 1 ? 0 : (segIdx / (totalSegs - 1)) * 2 - 1; // -1 to 1
         const azimuth = fanNorm * 1.32 + (rng() - 0.5) * 0.14;
         const depthAngle = ((segIdx % 3) - 1) * 0.42 + (rng() - 0.5) * 0.2;
 
@@ -633,6 +677,7 @@
           z: tip.z + uz * 20
         });
 
+        // Multi-level organic twigs
         const twigs = [trunkPoints];
         const twigCount = 3;
         for (let tw = 0; tw < twigCount; tw++) {
@@ -878,6 +923,7 @@
       const ctx = this.ctx;
       const pal = this._getPalette();
 
+      // Deep midnight-navy / obsidian background
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, this.width, this.height);
 
@@ -896,14 +942,99 @@
       }
     }
 
-    _renderTracts(ctx, pal, now) {
-      const glow = this.settings.glow;
-      const opacityBoost = this.settings.branchOpacity / 0.45;
-      const hasSearch = Boolean(this.searchQuery);
+    _drawRetrievedTrail(ctx, pal, now, spinesList) {
+      if (!this.retrievedMemoryOrder.length) return;
+      const byId = new Map();
+      for (const s of spinesList) {
+        if (this.visibleSegments.has(s.segment)) byId.set(s.id, s);
+      }
+      const orderedSpines = this.retrievedMemoryOrder
+        .map((id) => byId.get(id))
+        .filter(Boolean);
+      if (!orderedSpines.length) return;
+
+      const projected = orderedSpines.map((s) => this._project(s));
 
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
 
+      // Glowing synaptic retrieval arcs connecting matched memories in chronological order
+      if (projected.length >= 2) {
+        const pulsePhase = (now * 0.00055) % 1;
+        for (let i = 0; i < projected.length - 1; i++) {
+          const a = projected[i];
+          const b = projected[i + 1];
+          const mx = (a.x + b.x) * 0.5;
+          const my = (a.y + b.y) * 0.5;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          const bend = Math.min(48, dist * 0.22);
+          const cx = mx - (dy / dist) * bend;
+          const cy = my + (dx / dist) * bend;
+
+          // Soft outer glow
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.quadraticCurveTo(cx, cy, b.x, b.y);
+          ctx.strokeStyle = hexToRgba(pal.openPlan, 0.22);
+          ctx.lineWidth = 4.2;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+
+          // Crisp core filament
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.quadraticCurveTo(cx, cy, b.x, b.y);
+          ctx.strokeStyle = hexToRgba('#bae6fd', 0.72);
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([5, 4]);
+          ctx.lineDashOffset = -(now * 0.018);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Traveling retrieval impulse along segment
+          const segT = (pulsePhase * (projected.length - 1)) - i;
+          if (segT >= 0 && segT <= 1) {
+            const u = 1 - segT;
+            const px = u * u * a.x + 2 * u * segT * cx + segT * segT * b.x;
+            const py = u * u * a.y + 2 * u * segT * cy + segT * segT * b.y;
+            const pg = ctx.createRadialGradient(px, py, 0, px, py, 10);
+            pg.addColorStop(0, hexToRgba('#ffffff', 0.9));
+            pg.addColorStop(0.45, hexToRgba(pal.openPlan, 0.55));
+            pg.addColorStop(1, hexToRgba(pal.openPlan, 0));
+            ctx.fillStyle = pg;
+            ctx.beginPath();
+            ctx.arc(px, py, 10, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Focus halo rings on each retrieved node
+      const breathe = 0.5 + 0.5 * Math.sin(now * 0.004);
+      for (let i = 0; i < projected.length; i++) {
+        const p = projected[i];
+        const ringR = (9 + breathe * 2.5) * Math.max(0.75, p.scale);
+        ctx.strokeStyle = hexToRgba(pal.openPlan, 0.75);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    _renderTracts(ctx, pal, now) {
+      const glow = this.settings.glow;
+      const opacityBoost = this.settings.branchOpacity / 0.45;
+      const hasSearch = this._hasActiveFilter();
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // 1. White-matter fiber bundles
       for (const fil of this.tractsGeo.filaments) {
         if (!this.visibleSegments.has(fil.segA) || !this.visibleSegments.has(fil.segB)) continue;
         const pts = fil.points.map((p) => this._project(p));
@@ -927,6 +1058,7 @@
         ctx.stroke();
       }
 
+      // 2. Outward dendritic tendrils
       for (const tend of this.tractsGeo.tendrils) {
         if (!this.visibleSegments.has(tend.segment)) continue;
         const pts = tend.points.map((p) => this._project(p));
@@ -941,6 +1073,7 @@
         ctx.stroke();
       }
 
+      // 3. Synaptic pulses traveling along tracts
       if (this.settings.showPulses) {
         for (const pulse of this.state.pulses) {
           const pt = this._samplePath(pulse.path, Math.max(0, Math.min(1, pulse.t)));
@@ -956,6 +1089,7 @@
         }
       }
 
+      // 4. Hub luminous knots
       for (const hub of this.tractsGeo.hubs) {
         if (!this.visibleSegments.has(hub.segment)) continue;
         const hp = this._project(hub);
@@ -972,6 +1106,12 @@
 
       ctx.restore();
 
+      // 4b. Semantic retrieval trail (if active)
+      if (this.retrievedMemoryOrder.length) {
+        this._drawRetrievedTrail(ctx, pal, now, this.tractsGeo.spines);
+      }
+
+      // 5. Interactive spines & open plans
       const drawList = [];
       for (const spine of this.tractsGeo.spines) {
         if (!this.visibleSegments.has(spine.segment)) continue;
@@ -1063,6 +1203,7 @@
         }
       }
 
+      // 6. Hub labels
       if (this.settings.showLabels) {
         ctx.font = `400 ${this.settings.labelSize}px "JetBrains Mono", ui-monospace, monospace`;
         ctx.textAlign = 'center';
@@ -1080,6 +1221,7 @@
         }
       }
 
+      // Recording / encoding ring at center
       if (this.state.recording || this.state.encoding) {
         const cp = this._project({ x: 0, y: 0, z: 0 });
         const ringR = 28 + ((now * 0.045) % 95);
@@ -1096,7 +1238,7 @@
 
     _renderNeuron(ctx, pal, now) {
       const glow = this.settings.glow;
-      const hasSearch = Boolean(this.searchQuery);
+      const hasSearch = this._hasActiveFilter();
 
       for (const branch of this.neuronGeo.branches) {
         if (!this.visibleSegments.has(branch.segment)) continue;
@@ -1136,6 +1278,10 @@
           ctx.lineWidth = Math.max(0.5, 0.85 * tPts[2].scale);
           ctx.stroke();
         }
+      }
+
+      if (this.retrievedMemoryOrder.length) {
+        this._drawRetrievedTrail(ctx, pal, now, this.neuronGeo.spines);
       }
 
       const drawList = [];
@@ -1246,6 +1392,7 @@
         }
       }
 
+      // Central Soma
       const somaP = this._project(this.neuronGeo.soma);
       const pulseSpeed = this.state.recording ? 0.008 : (this.state.encoding ? 0.012 : 0.002);
       const somaPulse = 1 + Math.sin(now * pulseSpeed) * (this.state.recording || this.state.encoding ? 0.16 : 0.05);
