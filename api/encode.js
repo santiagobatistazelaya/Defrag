@@ -14,7 +14,12 @@ const DEFAULT_SEGMENTS = [
 ];
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.0-flash'];
 const FETCH_TIMEOUT_MS = 24000;
+
+function sanitizeErrorMessage(msg) {
+  return String(msg || 'Encoding failed.').replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]');
+}
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
@@ -26,37 +31,76 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS)
   }
 }
 
-async function discoverGeminiModel(apiKey) {
+function parseGeminiVersion(name) {
+  const m = String(name).match(/^gemini-(\d+)(?:\.(\d+))?/i);
+  if (!m) return { major: 0, minor: 0 };
+  return { major: parseInt(m[1], 10) || 0, minor: parseInt(m[2] || '0', 10) || 0 };
+}
+
+function rankGeminiModels(rawNames) {
+  const unique = Array.from(new Set((rawNames || []).filter(Boolean)));
+  const excluded = /image|tts|embedding|aqa|robotics|computer-use|deep-research|veo|imagen/i;
+
+  const flashCandidates = unique.filter((n) => /^gemini-/i.test(n) && /flash/i.test(n) && !excluded.test(n));
+
+  flashCandidates.sort((a, b) => {
+    const va = parseGeminiVersion(a);
+    const vb = parseGeminiVersion(b);
+    if (vb.major !== va.major) return vb.major - va.major;
+    if (vb.minor !== va.minor) return vb.minor - va.minor;
+
+    // Prefer stable releases over preview/exp/latest-preview
+    const aPreview = /preview|exp|beta|thinking/i.test(a) ? 1 : 0;
+    const bPreview = /preview|exp|beta|thinking/i.test(b) ? 1 : 0;
+    if (aPreview !== bPreview) return aPreview - bPreview;
+
+    // Prefer flash-lite / flash cleanly
+    const aLite = /flash-lite$/i.test(a) ? 0 : /flash$/i.test(a) ? 1 : 2;
+    const bLite = /flash-lite$/i.test(b) ? 0 : /flash$/i.test(b) ? 1 : 2;
+    if (aLite !== bLite) return aLite - bLite;
+
+    return a.length - b.length;
+  });
+
+  // Always keep newest candidates first, followed by safe modern fallbacks (never 2.0/2.5 ahead of 3.x+)
+  const ordered = [];
+  for (const name of [...flashCandidates, ...FALLBACK_MODELS]) {
+    if (!ordered.includes(name)) ordered.push(name);
+  }
+  return ordered.slice(0, 5);
+}
+
+async function discoverGeminiModels(apiKey) {
   try {
-    const listUrl = GEMINI_API_BASE + '?key=' + encodeURIComponent(apiKey);
-    const res = await fetchWithTimeout(listUrl, { method: 'GET' }, 7000);
-    if (!res.ok) return 'gemini-2.5-flash';
+    const res = await fetchWithTimeout(
+      GEMINI_API_BASE,
+      {
+        method: 'GET',
+        headers: { 'x-goog-api-key': apiKey }
+      },
+      7000
+    );
+    if (!res.ok) return FALLBACK_MODELS.slice();
     const data = await res.json();
     const models = (data.models || []).filter(
       (m) =>
         Array.isArray(m.supportedGenerationMethods) &&
         m.supportedGenerationMethods.includes('generateContent')
     );
-
     const names = models.map((m) => (m.name || '').replace(/^models\//, ''));
-    const preferredOrder = [
-      (n) => /^gemini-2\.5-flash$/i.test(n),
-      (n) => /^gemini-2\.5-flash-lite$/i.test(n),
-      (n) => /^gemini-3\.\d+-flash$/i.test(n),
-      (n) => /^gemini-3\.\d+-flash-lite$/i.test(n),
-      (n) => /^gemini-2\.0-flash$/i.test(n),
-      (n) => /flash/i.test(n) && !/image|tts|thinking|exp|preview/i.test(n),
-      (n) => /flash/i.test(n)
-    ];
-
-    for (const matcher of preferredOrder) {
-      const found = names.find(matcher);
-      if (found) return found;
-    }
-    return names[0] || 'gemini-2.5-flash';
+    return rankGeminiModels(names);
   } catch {
-    return 'gemini-2.5-flash';
+    return FALLBACK_MODELS.slice();
   }
+}
+
+function isModelUnavailableError(err) {
+  const msg = String(err && err.message ? err.message : '');
+  const status = err && err.status;
+  return (
+    status === 404 ||
+    /no longer available|not found|not supported|deprecated|invalid model|retired/i.test(msg)
+  );
 }
 
 function buildEncodingPrompt(segments) {
@@ -190,12 +234,7 @@ function normalizeEncodedMemory(parsed, fallbackText, segments) {
 }
 
 async function callGemini({ apiKey, model, parts, segments, useSchema }) {
-  const endpoint =
-    GEMINI_API_BASE +
-    '/' +
-    encodeURIComponent(model) +
-    ':generateContent?key=' +
-    encodeURIComponent(apiKey);
+  const endpoint = GEMINI_API_BASE + '/' + encodeURIComponent(model) + ':generateContent';
 
   const generationConfig = {
     temperature: 0.25,
@@ -207,7 +246,10 @@ async function callGemini({ apiKey, model, parts, segments, useSchema }) {
 
   const res = await fetchWithTimeout(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
     body: JSON.stringify({
       contents: [{ role: 'user', parts }],
       generationConfig
@@ -216,13 +258,42 @@ async function callGemini({ apiKey, model, parts, segments, useSchema }) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data?.error?.message || ('Gemini HTTP ' + res.status));
+    const err = new Error(sanitizeErrorMessage(data?.error?.message || ('Gemini HTTP ' + res.status)));
     err.status = res.status;
     throw err;
   }
 
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   return JSON.parse(cleanJsonText(text));
+}
+
+async function callGeminiWithFallback({ apiKey, models, parts, segments }) {
+  let lastErr = null;
+  for (const model of models) {
+    try {
+      const parsed = await callGemini({ apiKey, model, parts, segments, useSchema: true });
+      return { model, parsed };
+    } catch (firstErr) {
+      if (isModelUnavailableError(firstErr)) {
+        lastErr = firstErr;
+        continue;
+      }
+      if (firstErr.status === 400) {
+        try {
+          const parsed = await callGemini({ apiKey, model, parts, segments, useSchema: false });
+          return { model, parsed };
+        } catch (secondErr) {
+          if (isModelUnavailableError(secondErr)) {
+            lastErr = secondErr;
+            continue;
+          }
+          throw secondErr;
+        }
+      }
+      throw firstErr;
+    }
+  }
+  throw lastErr || new Error('No compatible Gemini Flash model available.');
 }
 
 module.exports = async function handler(req, res) {
@@ -289,18 +360,13 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    const model = await discoverGeminiModel(apiKey);
-    let parsed;
-
-    try {
-      parsed = await callGemini({ apiKey, model, parts, segments, useSchema: true });
-    } catch (firstErr) {
-      if (firstErr.status === 400) {
-        parsed = await callGemini({ apiKey, model, parts, segments, useSchema: false });
-      } else {
-        throw firstErr;
-      }
-    }
+    const candidateModels = await discoverGeminiModels(apiKey);
+    const { model, parsed } = await callGeminiWithFallback({
+      apiKey,
+      models: candidateModels,
+      parts,
+      segments
+    });
 
     // Explicitly drop audio reference from memory immediately after transcription
     audioBase64 = '';
@@ -313,9 +379,10 @@ module.exports = async function handler(req, res) {
       encoded
     });
   } catch (err) {
-    console.error('[Defrag /api/encode] Error:', err.message);
+    const safeMsg = sanitizeErrorMessage(err && err.message);
+    console.error('[Defrag /api/encode] Error:', safeMsg);
     return res.status(500).json({
-      error: err.message || 'Encoding failed.'
+      error: safeMsg
     });
   }
 };
