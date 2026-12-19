@@ -14,18 +14,30 @@ const DEFAULT_SEGMENTS = [
 ];
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.0-flash'];
-const FETCH_TIMEOUT_MS = 24000;
+const PRIMARY_FAST_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
+const MODEL_CALL_TIMEOUT_MS = 14000;
+const DISCOVERY_TIMEOUT_MS = 5000;
+const DISCOVERY_CACHE_TTL_MS = 10 * 60 * 1000;
+
+let cachedDiscoveredModels = null;
+let cachedDiscoveredAt = 0;
 
 function sanitizeErrorMessage(msg) {
   return String(msg || 'Encoding failed.').replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]');
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = MODEL_CALL_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      const timeoutErr = new Error('Request timed out after ' + Math.round(timeoutMs / 1000) + 's');
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -41,7 +53,9 @@ function rankGeminiModels(rawNames) {
   const unique = Array.from(new Set((rawNames || []).filter(Boolean)));
   const excluded = /image|tts|embedding|aqa|robotics|computer-use|deep-research|veo|imagen/i;
 
-  const flashCandidates = unique.filter((n) => /^gemini-/i.test(n) && /flash/i.test(n) && !excluded.test(n));
+  const flashCandidates = unique.filter(
+    (n) => /^gemini-/i.test(n) && /flash/i.test(n) && !excluded.test(n)
+  );
 
   flashCandidates.sort((a, b) => {
     const va = parseGeminiVersion(a);
@@ -49,12 +63,11 @@ function rankGeminiModels(rawNames) {
     if (vb.major !== va.major) return vb.major - va.major;
     if (vb.minor !== va.minor) return vb.minor - va.minor;
 
-    // Prefer stable releases over preview/exp/latest-preview
     const aPreview = /preview|exp|beta|thinking/i.test(a) ? 1 : 0;
     const bPreview = /preview|exp|beta|thinking/i.test(b) ? 1 : 0;
     if (aPreview !== bPreview) return aPreview - bPreview;
 
-    // Prefer flash-lite / flash cleanly
+    // Prefer lowest-latency flash-lite first, then standard flash
     const aLite = /flash-lite$/i.test(a) ? 0 : /flash$/i.test(a) ? 1 : 2;
     const bLite = /flash-lite$/i.test(b) ? 0 : /flash$/i.test(b) ? 1 : 2;
     if (aLite !== bLite) return aLite - bLite;
@@ -62,15 +75,17 @@ function rankGeminiModels(rawNames) {
     return a.length - b.length;
   });
 
-  // Always keep newest candidates first, followed by safe modern fallbacks (never 2.0/2.5 ahead of 3.x+)
   const ordered = [];
-  for (const name of [...flashCandidates, ...FALLBACK_MODELS]) {
+  for (const name of [...flashCandidates, ...PRIMARY_FAST_MODELS]) {
     if (!ordered.includes(name)) ordered.push(name);
   }
   return ordered.slice(0, 5);
 }
 
 async function discoverGeminiModels(apiKey) {
+  if (cachedDiscoveredModels && Date.now() - cachedDiscoveredAt < DISCOVERY_CACHE_TTL_MS) {
+    return cachedDiscoveredModels.slice();
+  }
   try {
     const res = await fetchWithTimeout(
       GEMINI_API_BASE,
@@ -78,9 +93,9 @@ async function discoverGeminiModels(apiKey) {
         method: 'GET',
         headers: { 'x-goog-api-key': apiKey }
       },
-      7000
+      DISCOVERY_TIMEOUT_MS
     );
-    if (!res.ok) return FALLBACK_MODELS.slice();
+    if (!res.ok) return PRIMARY_FAST_MODELS.slice();
     const data = await res.json();
     const models = (data.models || []).filter(
       (m) =>
@@ -88,19 +103,33 @@ async function discoverGeminiModels(apiKey) {
         m.supportedGenerationMethods.includes('generateContent')
     );
     const names = models.map((m) => (m.name || '').replace(/^models\//, ''));
-    return rankGeminiModels(names);
+    const ranked = rankGeminiModels(names);
+    cachedDiscoveredModels = ranked;
+    cachedDiscoveredAt = Date.now();
+    return ranked.slice();
   } catch {
-    return FALLBACK_MODELS.slice();
+    return PRIMARY_FAST_MODELS.slice();
   }
 }
 
-function isModelUnavailableError(err) {
-  const msg = String(err && err.message ? err.message : '');
-  const status = err && err.status;
+function isRetryableModelError(err) {
+  if (!err) return false;
+  if (err.isTimeout) return true;
+  const msg = String(err.message || '');
+  const status = err.status;
   return (
     status === 404 ||
-    /no longer available|not found|not supported|deprecated|invalid model|retired/i.test(msg)
+    status === 429 ||
+    status === 503 ||
+    /no longer available|not found|not supported|deprecated|invalid model|retired|overloaded/i.test(msg)
   );
+}
+
+function buildThinkingConfig(model) {
+  const v = parseGeminiVersion(model);
+  if (v.major >= 4) return { thinkingLevel: 'LOW' };
+  if (v.major === 3) return { thinkingLevel: 'MINIMAL' };
+  return null;
 }
 
 function buildEncodingPrompt(segments) {
@@ -233,28 +262,36 @@ function normalizeEncodedMemory(parsed, fallbackText, segments) {
   };
 }
 
-async function callGemini({ apiKey, model, parts, segments, useSchema }) {
+async function callGemini({ apiKey, model, parts, segments, useAdvancedConfig }) {
   const endpoint = GEMINI_API_BASE + '/' + encodeURIComponent(model) + ':generateContent';
 
   const generationConfig = {
-    temperature: 0.25,
-    responseMimeType: 'application/json'
+    responseMimeType: 'application/json',
+    maxOutputTokens: 1024
   };
-  if (useSchema) {
+  if (useAdvancedConfig) {
     generationConfig.responseSchema = buildResponseSchema(segments);
+    const thinkingConfig = buildThinkingConfig(model);
+    if (thinkingConfig) {
+      generationConfig.thinkingConfig = thinkingConfig;
+    }
   }
 
-  const res = await fetchWithTimeout(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey
+  const res = await fetchWithTimeout(
+    endpoint,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig
+      })
     },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      generationConfig
-    })
-  });
+    MODEL_CALL_TIMEOUT_MS
+  );
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -267,32 +304,47 @@ async function callGemini({ apiKey, model, parts, segments, useSchema }) {
   return JSON.parse(cleanJsonText(text));
 }
 
-async function callGeminiWithFallback({ apiKey, models, parts, segments }) {
-  let lastErr = null;
-  for (const model of models) {
-    try {
-      const parsed = await callGemini({ apiKey, model, parts, segments, useSchema: true });
+async function tryModel(apiKey, model, parts, segments) {
+  try {
+    const parsed = await callGemini({ apiKey, model, parts, segments, useAdvancedConfig: true });
+    return { model, parsed };
+  } catch (firstErr) {
+    if (firstErr.status === 400 && !isRetryableModelError(firstErr)) {
+      const parsed = await callGemini({ apiKey, model, parts, segments, useAdvancedConfig: false });
       return { model, parsed };
-    } catch (firstErr) {
-      if (isModelUnavailableError(firstErr)) {
-        lastErr = firstErr;
-        continue;
-      }
-      if (firstErr.status === 400) {
-        try {
-          const parsed = await callGemini({ apiKey, model, parts, segments, useSchema: false });
-          return { model, parsed };
-        } catch (secondErr) {
-          if (isModelUnavailableError(secondErr)) {
-            lastErr = secondErr;
-            continue;
-          }
-          throw secondErr;
-        }
-      }
-      throw firstErr;
+    }
+    throw firstErr;
+  }
+}
+
+async function callGeminiWithFallback({ apiKey, parts, segments }) {
+  const tried = new Set();
+  let lastErr = null;
+
+  // Fast path: try primary low-latency model immediately without an extra discovery round-trip
+  for (const model of PRIMARY_FAST_MODELS) {
+    tried.add(model);
+    try {
+      return await tryModel(apiKey, model, parts, segments);
+    } catch (err) {
+      lastErr = err;
+      if (!isRetryableModelError(err)) throw err;
     }
   }
+
+  // Fallback path: dynamically discover active models (cached) and try remaining newest Flash candidates
+  const discovered = await discoverGeminiModels(apiKey);
+  for (const model of discovered) {
+    if (tried.has(model)) continue;
+    tried.add(model);
+    try {
+      return await tryModel(apiKey, model, parts, segments);
+    } catch (err) {
+      lastErr = err;
+      if (!isRetryableModelError(err)) throw err;
+    }
+  }
+
   throw lastErr || new Error('No compatible Gemini Flash model available.');
 }
 
@@ -360,10 +412,8 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    const candidateModels = await discoverGeminiModels(apiKey);
     const { model, parsed } = await callGeminiWithFallback({
       apiKey,
-      models: candidateModels,
       parts,
       segments
     });
