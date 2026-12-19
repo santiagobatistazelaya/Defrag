@@ -13,6 +13,7 @@ const DEFAULT_SEGMENTS = [
   'Personal'
 ];
 
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const FETCH_TIMEOUT_MS = 24000;
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
@@ -27,11 +28,8 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS)
 
 async function discoverGeminiModel(apiKey) {
   try {
-    const res = await fetchWithTimeout(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
-      { method: 'GET' },
-      7000
-    );
+    const listUrl = GEMINI_API_BASE + '?key=' + encodeURIComponent(apiKey);
+    const res = await fetchWithTimeout(listUrl, { method: 'GET' }, 7000);
     if (!res.ok) return 'gemini-2.5-flash';
     const data = await res.json();
     const models = (data.models || []).filter(
@@ -63,19 +61,21 @@ async function discoverGeminiModel(apiKey) {
 
 function buildEncodingPrompt(segments) {
   const segmentList = segments.join(', ');
-  return `You are Defrag, a cognitive memory encoding engine modeling human memory (encoding, consolidation, retrieval).
-
-TASK:
-1. If audio is provided, transcribe the spoken words accurately in the EXACT language spoken (Spanish including Argentine/Rioplatense idioms, English, French, Portuguese, mixed languages, etc.). Do NOT translate the transcript.
-2. If text is provided, keep it as the transcript verbatim.
-3. Classify the memory into ONE primary semantic segment from this list: [${segmentList}]. Pick the closest match.
-4. Create a crisp, scannable short title (3 to 7 words) in the SAME language as the user's input.
-5. Extract 2 to 5 atomic concept keywords/phrases (short, 1-3 words each, in the user's input language) for synaptic linking.
-6. Extract any concrete OPEN PLANS / INTENTIONS / COMMITMENTS the user mentions wanting or needing to do (e.g., "send the contract to Steve before Friday", "book dentist Tuesday"). Keep each plan concise and in the user's input language. If there are no actionable plans or commitments, return an empty array [].
-7. Estimate emotional_valence from -1.0 (stressed/negative) to 1.0 (calm/positive), and cognitive_load as "low", "medium", or "high".
-8. Detect the primary ISO 639-1 language code of the input (e.g., "es", "en", "fr", "pt").
-
-Return ONLY valid JSON matching the requested schema.`;
+  return [
+    'You are Defrag, a cognitive memory encoding engine modeling human memory (encoding, consolidation, retrieval).',
+    '',
+    'TASK:',
+    '1. If audio is provided, transcribe the spoken words accurately in the EXACT language spoken (Spanish including Argentine/Rioplatense idioms, English, French, Portuguese, mixed languages, etc.). Do NOT translate the transcript.',
+    '2. If text is provided, keep it as the transcript verbatim.',
+    '3. Classify the memory into ONE primary semantic segment from this list: [' + segmentList + ']. Pick the closest match.',
+    '4. Create a crisp, scannable short title (3 to 7 words) in the SAME language as the user input.',
+    '5. Extract 2 to 5 atomic concept keywords/phrases (short, 1-3 words each, in the user input language) for synaptic linking.',
+    '6. Extract any concrete OPEN PLANS / INTENTIONS / COMMITMENTS the user mentions wanting or needing to do (e.g., "send the contract to Steve before Friday", "book dentist Tuesday"). Keep each plan concise and in the user input language. If there are no actionable plans or commitments, return an empty array [].',
+    '7. Estimate emotional_valence from -1.0 (stressed/negative) to 1.0 (calm/positive), and cognitive_load as "low", "medium", or "high".',
+    '8. Detect the primary ISO 639-1 language code of the input (e.g., "es", "en", "fr", "pt").',
+    '',
+    'Return ONLY valid JSON matching the requested schema.'
+  ].join('\n');
 }
 
 function buildResponseSchema(segments) {
@@ -190,9 +190,12 @@ function normalizeEncodedMemory(parsed, fallbackText, segments) {
 }
 
 async function callGemini({ apiKey, model, parts, segments, useSchema }) {
-  const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const endpoint =
+    GEMINI_API_BASE +
+    '/' +
+    encodeURIComponent(model) +
+    ':generateContent?key=' +
+    encodeURIComponent(apiKey);
 
   const generationConfig = {
     temperature: 0.25,
@@ -213,7 +216,7 @@ async function callGemini({ apiKey, model, parts, segments, useSchema }) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data?.error?.message || `Gemini HTTP ${res.status}`);
+    const err = new Error(data?.error?.message || ('Gemini HTTP ' + res.status));
     err.status = res.status;
     throw err;
   }
@@ -262,13 +265,11 @@ module.exports = async function handler(req, res) {
       return res.status(400).json({ error: 'Audio payload is required.' });
     }
 
-    // Strip data URI prefix if present
     if (audioBase64.includes(',')) {
       audioBase64 = audioBase64.split(',').pop();
     }
 
-    // Safety cap (~4.5MB base64 ≈ 3.3MB audio ≈ ~2-3 min compressed)
-    if (audioBase64.length > 6_000_000) {
+    if (audioBase64.length > 6000000) {
       return res.status(413).json({
         error: 'Audio clip is too long. Keep voice notes under 90 seconds.'
       });
@@ -284,7 +285,7 @@ module.exports = async function handler(req, res) {
       });
     } else {
       parts.push({
-        text: `USER INPUT TO ENCODE:\n"""\n${rawText}\n"""`
+        text: 'USER INPUT TO ENCODE:\n"""\n' + rawText + '\n"""'
       });
     }
 
