@@ -50,6 +50,7 @@
       height: 100vh;
     }
 
+    /* RAZOR-THIN TOP INSTRUMENT BAR */
     .topbar {
       display: flex;
       align-items: center;
@@ -120,16 +121,176 @@
       flex-shrink: 0;
     }
 
-    .search-input {
-      width: 148px;
-      background: var(--bg-void);
+    .search-wrap {
+      display: inline-flex;
+      align-items: center;
       border: 1px solid var(--line);
       border-radius: 2px;
+      background: var(--bg-void);
+      overflow: hidden;
+    }
+
+    .search-wrap:focus-within {
+      border-color: var(--line-strong);
+    }
+
+    .search-input {
+      width: 185px;
+      background: transparent;
+      border: none;
       padding: 4px 8px;
       color: var(--text-1);
       font-family: var(--font-mono);
       font-size: 10.5px;
       outline: none;
+    }
+
+    .search-ask-btn {
+      background: transparent;
+      border: none;
+      border-left: 1px solid var(--line);
+      color: var(--ice);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 4px 8px;
+      cursor: pointer;
+      letter-spacing: 0.04em;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+
+    .search-ask-btn:hover {
+      background: rgba(125, 211, 252, 0.1);
+      color: var(--text-1);
+    }
+
+    .search-ask-btn:disabled {
+      opacity: 0.45;
+      cursor: wait;
+    }
+
+    /* Floating Cortical Retrieval Panel */
+    .retrieval-card {
+      position: absolute;
+      left: 14px;
+      top: 38px;
+      width: 348px;
+      max-width: calc(100% - 28px);
+      max-height: calc(100% - 210px);
+      overflow-y: auto;
+      background: rgba(7, 13, 26, 0.94);
+      border: 1px solid rgba(94, 234, 212, 0.35);
+      border-radius: 2px;
+      padding: 12px 14px;
+      backdrop-filter: blur(8px);
+      display: none;
+      z-index: 16;
+    }
+
+    .retrieval-card.visible {
+      display: block;
+    }
+
+    .retrieval-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .retrieval-kicker {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--mint);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .retrieval-close {
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      color: var(--text-3);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+
+    .retrieval-close:hover {
+      color: var(--text-1);
+      border-color: var(--line-strong);
+    }
+
+    .retrieval-query {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-3);
+      margin-bottom: 6px;
+    }
+
+    .retrieval-answer {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--text-1);
+      margin-bottom: 10px;
+    }
+
+    .retrieval-section-label {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--text-3);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin: 8px 0 5px;
+    }
+
+    .retrieval-trail {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .retrieval-node-btn {
+      width: 100%;
+      text-align: left;
+      background: rgba(15, 25, 45, 0.72);
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      padding: 6px 8px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+
+    .retrieval-node-btn:hover {
+      border-color: rgba(94, 234, 212, 0.45);
+      background: rgba(19, 32, 56, 0.9);
+    }
+
+    .retrieval-node-meta {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--ice);
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .retrieval-node-title {
+      font-size: 11.5px;
+      color: var(--text-1);
+    }
+
+    .retrieval-plan-item {
+      font-size: 11.5px;
+      color: var(--mint);
+      border-left: 2px solid rgba(94, 234, 212, 0.45);
+      padding: 3px 8px;
+      margin-top: 3px;
+      background: rgba(94, 234, 212, 0.04);
     }
 
     .search-input:focus {
@@ -200,6 +361,7 @@
       cursor: not-allowed;
     }
 
+    /* CENTER WORKSPACE */
     .workspace {
       display: flex;
       position: relative;
@@ -221,6 +383,7 @@
       height: 100%;
     }
 
+    /* Subtle floating caption top-left of canvas */
     .stage-caption {
       position: absolute;
       top: 10px;
@@ -232,6 +395,7 @@
       letter-spacing: 0.02em;
     }
 
+    /* Floating Node Inspector (Sharp architectural panel) */
     .inspector-card {
       position: absolute;
       left: 14px;
@@ -333,6 +497,7 @@
       color: var(--danger);
     }
 
+    /* RIGHT SIDE PANEL (Minimal scientific inspector) */
     .side-panel {
       width: var(--panel-width);
       height: 100%;
@@ -524,6 +689,7 @@
       padding: 10px 0;
     }
 
+    /* SEGMENTS PANE */
     .seg-toolbar {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -570,6 +736,7 @@
       color: var(--text-3);
     }
 
+    /* DISPLAY PANE */
     .palette-grid {
       display: flex;
       flex-direction: column;
@@ -649,6 +816,7 @@
       margin-top: 8px;
     }
 
+    /* BOTTOM COMMAND DOCK (Listen + Inline Note Capture) */
     .bottom-dock {
       display: flex;
       align-items: center;
@@ -760,7 +928,7 @@
     }
 
     @media (max-width: 900px) {
-      .topbar-desc, .search-input {
+      .topbar-desc, .search-wrap {
         display: none;
       }
       .dock-input {
@@ -779,6 +947,7 @@
 </head>
 <body>
   <div class="app-shell">
+    <!-- TOP BAR -->
     <header class="topbar">
       <div class="topbar-left">
         <span class="brand">DEFRAG</span>
@@ -790,7 +959,10 @@
       </div>
 
       <div class="topbar-right">
-        <input type="text" class="search-input" id="input-search" placeholder="search..." />
+        <div class="search-wrap">
+          <input type="text" class="search-input" id="input-search" placeholder="search or ask..." />
+          <button type="button" class="search-ask-btn" id="btn-ask-memory" title="Ask your memory graph (Enter)">ask</button>
+        </div>
 
         <div class="telemetry">
           <strong id="stat-spines">0</strong> <span id="lbl-spines">spines</span> ·
@@ -807,6 +979,7 @@
       </div>
     </header>
 
+    <!-- WORKSPACE -->
     <main class="workspace">
       <section class="stage">
         <canvas id="neuron-canvas"></canvas>
@@ -814,6 +987,21 @@
           drag turns · wheel zooms · W rewires · R reset · C colours · Space rotate
         </div>
 
+        <!-- Floating Cortical Retrieval Panel -->
+        <aside class="retrieval-card" id="retrieval-card">
+          <div class="retrieval-header">
+            <span class="retrieval-kicker" id="retrieval-kicker">cortical retrieval</span>
+            <button type="button" class="retrieval-close" id="btn-clear-retrieval">clear</button>
+          </div>
+          <div class="retrieval-query" id="retrieval-query"></div>
+          <div class="retrieval-answer" id="retrieval-answer"></div>
+          <div class="retrieval-section-label" id="lbl-retrieval-trail">synaptic trail</div>
+          <div class="retrieval-trail" id="retrieval-trail"></div>
+          <div class="retrieval-section-label" id="lbl-retrieval-plans" style="display:none;">related plans</div>
+          <div id="retrieval-plans"></div>
+        </aside>
+
+        <!-- Floating Node Inspector -->
         <aside class="inspector-card" id="inspector-card">
           <div class="inspector-header">
             <span class="inspector-badge" id="inspector-badge">work · EN</span>
@@ -829,6 +1017,7 @@
         </aside>
       </section>
 
+      <!-- RIGHT PANEL -->
       <aside class="side-panel" id="side-panel">
         <nav class="panel-tabs">
           <button type="button" class="tab-btn active" id="tab-today" data-tab="today">today</button>
@@ -837,6 +1026,7 @@
         </nav>
 
         <div class="panel-content">
+          <!-- TODAY -->
           <div class="tab-pane active" id="pane-today">
             <h1 class="today-headline" id="today-headline">
               <span id="headline-count">0</span> things you said you would do. Done?
@@ -854,6 +1044,7 @@
             <div id="open-plans-list"></div>
           </div>
 
+          <!-- SEGMENTS -->
           <div class="tab-pane" id="pane-segments">
             <div class="seg-toolbar">
               <button type="button" class="flat-btn" id="btn-seg-all">all</button>
@@ -863,6 +1054,7 @@
             <div id="segments-list"></div>
           </div>
 
+          <!-- SETTINGS / DISPLAY -->
           <div class="tab-pane" id="pane-display">
             <div class="section-label" style="margin-top:0;"><span id="lbl-palette">PALETTE</span></div>
             <div class="palette-grid" id="palette-grid">
@@ -949,6 +1141,7 @@
       </aside>
     </main>
 
+    <!-- BOTTOM COMMAND DOCK -->
     <footer class="bottom-dock">
       <div class="dock-left">
         <button type="button" class="btn-listen" id="btn-record">
@@ -985,7 +1178,15 @@
           spines: 'spines',
           open: 'open',
           panel: 'panel',
-          searchPlaceholder: 'search...',
+          searchPlaceholder: 'search or ask...',
+          askBtn: 'ask',
+          askingBtn: '...',
+          retrievalKicker: 'cortical retrieval',
+          retrievalSearching: 'Tracing synaptic memory...',
+          retrievalTrail: 'synaptic trail',
+          retrievalPlans: 'related plans',
+          retrievalClear: 'clear',
+          retrievalNoNodes: 'No direct memory nodes matched.',
           tabToday: 'today',
           tabSegments: 'segments',
           tabDisplay: 'settings',
@@ -1021,7 +1222,15 @@
           spines: 'espinas',
           open: 'abiertos',
           panel: 'panel',
-          searchPlaceholder: 'buscar...',
+          searchPlaceholder: 'buscar o preguntar...',
+          askBtn: 'preguntar',
+          askingBtn: '...',
+          retrievalKicker: 'recuperación cortical',
+          retrievalSearching: 'Rastreando memoria sináptica...',
+          retrievalTrail: 'recorrido sináptico',
+          retrievalPlans: 'planes relacionados',
+          retrievalClear: 'limpiar',
+          retrievalNoNodes: 'No coincidieron nodos directos.',
           tabToday: 'hoy',
           tabSegments: 'ramas',
           tabDisplay: 'ajustes',
@@ -1057,7 +1266,15 @@
           spines: 'épines',
           open: 'ouverts',
           panel: 'panneau',
-          searchPlaceholder: 'chercher...',
+          searchPlaceholder: 'chercher ou demander...',
+          askBtn: 'demander',
+          askingBtn: '...',
+          retrievalKicker: 'rappel cortical',
+          retrievalSearching: 'Traçage de la mémoire synaptique...',
+          retrievalTrail: 'piste synaptique',
+          retrievalPlans: 'plans liés',
+          retrievalClear: 'effacer',
+          retrievalNoNodes: 'Aucun nœud mémoire direct.',
           tabToday: 'aujourd’hui',
           tabSegments: 'segments',
           tabDisplay: 'réglages',
@@ -1102,6 +1319,7 @@
       let activeStream = null;
       let isRecording = false;
       let isEncoding = false;
+      let isRetrieving = false;
       let recordTimer = null;
       let recordSeconds = 0;
 
@@ -1137,6 +1355,11 @@
         document.getElementById('lbl-open').textContent = dict.open;
         document.getElementById('btn-toggle-panel').textContent = dict.panel;
         document.getElementById('input-search').placeholder = dict.searchPlaceholder;
+        document.getElementById('btn-ask-memory').textContent = isRetrieving ? dict.askingBtn : dict.askBtn;
+        document.getElementById('retrieval-kicker').textContent = dict.retrievalKicker;
+        document.getElementById('btn-clear-retrieval').textContent = dict.retrievalClear;
+        document.getElementById('lbl-retrieval-trail').textContent = dict.retrievalTrail;
+        document.getElementById('lbl-retrieval-plans').textContent = dict.retrievalPlans;
         document.getElementById('tab-today').textContent = dict.tabToday;
         document.getElementById('tab-segments').textContent = dict.tabSegments;
         document.getElementById('tab-display').textContent = dict.tabDisplay;
@@ -1420,6 +1643,140 @@
         if (ok) input.value = '';
       }
 
+      function clearRetrieval() {
+        const card = document.getElementById('retrieval-card');
+        card.classList.remove('visible');
+        if (engine) {
+          engine.clearRetrievedTrail();
+          engine.setSearchQuery('');
+        }
+        const searchEl = document.getElementById('input-search');
+        if (searchEl) searchEl.value = '';
+      }
+
+      async function handleRetrieveMemory() {
+        if (isRetrieving) return;
+        const input = document.getElementById('input-search');
+        const query = input.value.trim();
+        if (!query) {
+          clearRetrieval();
+          return;
+        }
+
+        isRetrieving = true;
+        const btn = document.getElementById('btn-ask-memory');
+        btn.disabled = true;
+        btn.textContent = t().askingBtn;
+
+        const card = document.getElementById('retrieval-card');
+        const qEl = document.getElementById('retrieval-query');
+        const aEl = document.getElementById('retrieval-answer');
+        const trailEl = document.getElementById('retrieval-trail');
+        const plansLabel = document.getElementById('lbl-retrieval-plans');
+        const plansEl = document.getElementById('retrieval-plans');
+
+        qEl.textContent = '› ' + query;
+        aEl.textContent = t().retrievalSearching;
+        trailEl.innerHTML = '';
+        plansEl.innerHTML = '';
+        plansLabel.style.display = 'none';
+        card.classList.add('visible');
+
+        const startedAt = performance.now();
+        try {
+          const allMemories = Array.isArray(store.memories) ? store.memories : [];
+          const allPlans = Array.isArray(store.plans) ? store.plans : [];
+
+          const res = await fetch('/api/retrieve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              query,
+              memories: allMemories.slice(0, 150).map((m) => ({
+                id: m.id,
+                createdAt: m.createdAt,
+                segment: m.segment,
+                title: m.title,
+                transcript: m.transcript,
+                concepts: m.concepts,
+                language: m.detected_language || "en"
+              })),
+              plans: allPlans.slice(0, 80).map((p) => ({
+                id: p.id,
+                status: p.status,
+                segment: p.segment,
+                text: p.text,
+                createdAt: p.createdAt
+              })),
+              uiLang
+            })
+          });
+
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok || !data.retrieved) {
+            throw new Error(data.error || ('HTTP ' + res.status));
+          }
+
+          const r = data.retrieved;
+          const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
+          document.getElementById('retrieval-kicker').textContent = t().retrievalKicker + ' · ' + elapsed + 's';
+          aEl.textContent = r.answer;
+
+          const memMap = new Map(allMemories.map((m) => [m.id, m]));
+          const planMap = new Map(allPlans.map((p) => [p.id, p]));
+          const matchedMemories = (r.matched_memory_ids || [])
+            .map((id) => memMap.get(id))
+            .filter(Boolean);
+          const matchedPlans = (r.matched_plan_ids || [])
+            .map((id) => planMap.get(id))
+            .filter(Boolean);
+
+          matchedMemories.forEach((m) => visibleSegments.add(m.segment));
+          if (engine) {
+            engine.setVisibleSegments(visibleSegments);
+            engine.setSearchQuery('');
+            engine.setRetrievedTrail(
+              matchedMemories.map((m) => m.id),
+              matchedPlans.map((p) => p.id)
+            );
+          }
+
+          if (matchedMemories.length) {
+            trailEl.innerHTML = matchedMemories
+              .map((m, idx) => {
+                const segLabel = escapeHtml((m.segment || 'ideas').toLowerCase());
+                const days = Math.max(0, Math.floor((Date.now() - (m.createdAt || Date.now())) / 86400000));
+                const when = escapeHtml(t().daysAgo(days));
+                return `
+                  <button type="button" class="retrieval-node-btn" data-mem-id="${escapeHtml(m.id)}">
+                    <div class="retrieval-node-meta">
+                      <span>${idx + 1}. ${segLabel}</span>
+                      <span>${when}</span>
+                    </div>
+                    <div class="retrieval-node-title">${escapeHtml(m.title)}</div>
+                  </button>
+                `;
+              })
+              .join('');
+          } else {
+            trailEl.innerHTML = `<div class="retrieval-query">${escapeHtml(t().retrievalNoNodes)}</div>`;
+          }
+
+          if (matchedPlans.length) {
+            plansLabel.style.display = 'block';
+            plansEl.innerHTML = matchedPlans
+              .map((p) => `<div class="retrieval-plan-item">${escapeHtml(p.text)}</div>`)
+              .join('');
+          }
+        } catch (err) {
+          aEl.textContent = err.message || 'Retrieval failed.';
+        } finally {
+          isRetrieving = false;
+          btn.disabled = false;
+          btn.textContent = t().askBtn;
+        }
+      }
+
       function switchView(view) {
         activeView = view;
         document.querySelectorAll('.view-btn').forEach((b) => {
@@ -1435,7 +1792,36 @@
         });
 
         document.getElementById('input-search').addEventListener('input', (e) => {
-          if (engine) engine.setSearchQuery(e.target.value);
+          if (engine) {
+            engine.clearRetrievedTrail();
+            engine.setSearchQuery(e.target.value);
+          }
+          if (!e.target.value.trim()) {
+            document.getElementById('retrieval-card').classList.remove('visible');
+          }
+        });
+
+        document.getElementById('input-search').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            handleRetrieveMemory();
+          } else if (e.key === 'Escape') {
+            clearRetrieval();
+          }
+        });
+
+        document.getElementById('btn-ask-memory').addEventListener('click', handleRetrieveMemory);
+        document.getElementById('btn-clear-retrieval').addEventListener('click', clearRetrieval);
+
+        document.getElementById('retrieval-trail').addEventListener('click', (e) => {
+          const btn = e.target.closest('.retrieval-node-btn');
+          if (!btn) return;
+          const memId = btn.dataset.memId;
+          const mem = (store.memories || []).find((m) => m.id === memId);
+          if (mem) {
+            openInspector({ type: 'memory', id: mem.id, segment: mem.segment, data: mem });
+            if (engine) engine.selectNodeById(mem.id);
+          }
         });
 
         document.querySelectorAll('.lang-btn').forEach((btn) => {
