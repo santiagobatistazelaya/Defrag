@@ -6,6 +6,9 @@
     },
     "api/retrieve.js": {
       "maxDuration": 30
+    },
+    "api/sync.js": {
+      "maxDuration": 30
     }
   }
 }
