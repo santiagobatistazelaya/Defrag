@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
   <title>DEFRAG — Cortical Memory & Intent Graph</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -46,8 +46,11 @@
     .app-shell {
       display: grid;
       grid-template-rows: 38px 1fr 42px;
-      width: 100vw;
+      width: 100%;
+      max-width: 100vw;
       height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
     }
 
     /* RAZOR-THIN TOP INSTRUMENT BAR */
@@ -1005,11 +1008,56 @@
     }
 
     @media (max-width: 900px) {
-      .topbar-desc, .search-wrap {
+      .app-shell {
+        grid-template-rows: 42px 1fr calc(48px + env(safe-area-inset-bottom, 0px));
+      }
+      .topbar {
+        padding: 0 10px;
+        gap: 6px;
+      }
+      .topbar-left {
+        gap: 7px;
+      }
+      .topbar-right {
+        gap: 6px;
+      }
+      .brand {
+        font-size: 11px;
+        letter-spacing: 0.1em;
+      }
+      .view-btn {
+        padding: 3px 6px;
+        font-size: 10px;
+      }
+      .lang-btn {
+        padding: 2px 5px;
+        font-size: 9.5px;
+      }
+      .topbar-desc,
+      .search-wrap,
+      .telemetry,
+      .stage-caption,
+      .dock-status {
         display: none;
       }
+      .bottom-dock {
+        padding: 0 10px env(safe-area-inset-bottom, 0px);
+        gap: 8px;
+      }
+      .dock-right {
+        flex: 1;
+        min-width: 0;
+      }
       .dock-input {
-        width: 165px;
+        width: 100%;
+        flex: 1;
+        min-width: 0;
+        font-size: 16px;
+        padding: 6px 9px;
+      }
+      .cloud-pin-input {
+        font-size: 16px;
+        padding: 6px 8px;
       }
       .side-panel {
         position: absolute;
@@ -1018,6 +1066,12 @@
         bottom: 0;
         width: min(88vw, 316px);
         z-index: 25;
+        box-shadow: -8px 0 28px rgba(0, 0, 0, 0.65);
+      }
+      .inspector-card,
+      .retrieval-card {
+        width: calc(100% - 20px);
+        left: 10px;
       }
     }
   </style>
@@ -2235,6 +2289,10 @@
       }
 
       async function boot() {
+        if (window.innerWidth <= 900) {
+          const sp = document.getElementById('side-panel');
+          if (sp) sp.classList.add('collapsed');
+        }
         engine = new window.DefragNeuron.NeuronCanvasEngine(canvas, {
           onSelect: (node) => openInspector(node)
         });
