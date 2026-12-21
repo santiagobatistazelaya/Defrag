@@ -1,11 +1,13 @@
 // api/retrieve.js — Defrag 2.0 Natural-Language Cortical Retrieval Endpoint
 // Searches the user's encoded memories and open plans in any language,
 // synthesizes a grounded answer, and returns the exact node IDs to illuminate in the 3D graph.
+// Includes fast multi-model fallback + deterministic local lexical fallback if Gemini is congested.
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const PRIMARY_FAST_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
-const MODEL_CALL_TIMEOUT_MS = 14000;
-const DISCOVERY_TIMEOUT_MS = 5000;
+const MODEL_CALL_TIMEOUT_MS = 8000;
+const TOTAL_GEMINI_BUDGET_MS = 21000;
+const DISCOVERY_TIMEOUT_MS = 4000;
 const DISCOVERY_CACHE_TTL_MS = 10 * 60 * 1000;
 
 let cachedDiscoveredModels = null;
@@ -40,13 +42,17 @@ function parseGeminiVersion(name) {
 
 function rankGeminiModels(rawNames) {
   const unique = Array.from(new Set((rawNames || []).filter(Boolean)));
-  const excluded = /image|tts|embedding|aqa|robotics|computer-use|deep-research|veo|imagen/i;
+  const excluded = /image|tts|embedding|aqa|robotics|computer-use|deep-research|veo|imagen|audio/i;
 
-  const flashCandidates = unique.filter(
-    (n) => /^gemini-/i.test(n) && /flash/i.test(n) && !excluded.test(n)
+  const candidates = unique.filter(
+    (n) => /^gemini-/i.test(n) && /flash|pro/i.test(n) && !excluded.test(n)
   );
 
-  flashCandidates.sort((a, b) => {
+  candidates.sort((a, b) => {
+    const aIsFlash = /flash/i.test(a) ? 0 : 1;
+    const bIsFlash = /flash/i.test(b) ? 0 : 1;
+    if (aIsFlash !== bIsFlash) return aIsFlash - bIsFlash;
+
     const va = parseGeminiVersion(a);
     const vb = parseGeminiVersion(b);
     if (vb.major !== va.major) return vb.major - va.major;
@@ -64,10 +70,10 @@ function rankGeminiModels(rawNames) {
   });
 
   const ordered = [];
-  for (const name of [...flashCandidates, ...PRIMARY_FAST_MODELS]) {
+  for (const name of [...candidates, ...PRIMARY_FAST_MODELS]) {
     if (!ordered.includes(name)) ordered.push(name);
   }
-  return ordered.slice(0, 5);
+  return ordered.slice(0, 6);
 }
 
 async function discoverGeminiModels(apiKey) {
@@ -108,8 +114,10 @@ function isRetryableModelError(err) {
   return (
     status === 404 ||
     status === 429 ||
+    status === 500 ||
     status === 503 ||
-    /no longer available|not found|not supported|deprecated|invalid model|retired|overloaded/i.test(msg)
+    status === 504 ||
+    /no longer available|not found|not supported|deprecated|invalid model|retired|overloaded|high demand|temporarily unavailable/i.test(msg)
   );
 }
 
@@ -197,7 +205,7 @@ function cleanJsonText(raw) {
   return text;
 }
 
-async function callGemini({ apiKey, model, promptText, useAdvancedConfig }) {
+async function callGemini({ apiKey, model, promptText, useAdvancedConfig, timeoutMs }) {
   const endpoint = GEMINI_API_BASE + '/' + encodeURIComponent(model) + ':generateContent';
 
   const generationConfig = {
@@ -225,7 +233,7 @@ async function callGemini({ apiKey, model, promptText, useAdvancedConfig }) {
         generationConfig
       })
     },
-    MODEL_CALL_TIMEOUT_MS
+    timeoutMs || MODEL_CALL_TIMEOUT_MS
   );
 
   const data = await res.json().catch(() => ({}));
@@ -239,13 +247,13 @@ async function callGemini({ apiKey, model, promptText, useAdvancedConfig }) {
   return JSON.parse(cleanJsonText(text));
 }
 
-async function tryModel(apiKey, model, promptText) {
+async function tryModel(apiKey, model, promptText, timeoutMs) {
   try {
-    const parsed = await callGemini({ apiKey, model, promptText, useAdvancedConfig: true });
+    const parsed = await callGemini({ apiKey, model, promptText, useAdvancedConfig: true, timeoutMs });
     return { model, parsed };
   } catch (firstErr) {
     if (firstErr.status === 400 && !isRetryableModelError(firstErr)) {
-      const parsed = await callGemini({ apiKey, model, promptText, useAdvancedConfig: false });
+      const parsed = await callGemini({ apiKey, model, promptText, useAdvancedConfig: false, timeoutMs });
       return { model, parsed };
     }
     throw firstErr;
@@ -253,32 +261,163 @@ async function tryModel(apiKey, model, promptText) {
 }
 
 async function callGeminiWithFallback({ apiKey, promptText }) {
+  const startedAt = Date.now();
   const tried = new Set();
   let lastErr = null;
 
+  const remainingMs = () => TOTAL_GEMINI_BUDGET_MS - (Date.now() - startedAt);
+
   for (const model of PRIMARY_FAST_MODELS) {
+    const rem = remainingMs();
+    if (rem < 2500) break;
     tried.add(model);
     try {
-      return await tryModel(apiKey, model, promptText);
+      return await tryModel(apiKey, model, promptText, Math.min(MODEL_CALL_TIMEOUT_MS, rem));
     } catch (err) {
       lastErr = err;
       if (!isRetryableModelError(err)) throw err;
     }
   }
 
-  const discovered = await discoverGeminiModels(apiKey);
-  for (const model of discovered) {
-    if (tried.has(model)) continue;
-    tried.add(model);
-    try {
-      return await tryModel(apiKey, model, promptText);
-    } catch (err) {
-      lastErr = err;
-      if (!isRetryableModelError(err)) throw err;
+  if (remainingMs() >= 3000) {
+    const discovered = await discoverGeminiModels(apiKey);
+    for (const model of discovered) {
+      if (tried.has(model)) continue;
+      const rem = remainingMs();
+      if (rem < 2500) break;
+      tried.add(model);
+      try {
+        return await tryModel(apiKey, model, promptText, Math.min(MODEL_CALL_TIMEOUT_MS, rem));
+      } catch (err) {
+        lastErr = err;
+        if (!isRetryableModelError(err)) throw err;
+      }
     }
   }
 
-  throw lastErr || new Error('No compatible Gemini Flash model available.');
+  throw lastErr || new Error('No compatible Gemini model available.');
+}
+
+// Deterministic local fallback when Gemini experiences temporary high demand / timeouts
+const STOPWORDS = new Set([
+  'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'de', 'del', 'al', 'en', 'y', 'o', 'a',
+  'que', 'qué', 'como', 'cómo', 'por', 'para', 'con', 'sin', 'sobre', 'acerca', 'mi', 'mis',
+  'me', 'te', 'se', 'lo', 'le', 'es', 'son', 'fue', 'dije', 'hice', 'tengo', 'hay', 'este', 'esta',
+  'the', 'a', 'an', 'of', 'to', 'in', 'on', 'at', 'for', 'and', 'or', 'is', 'are', 'was', 'were',
+  'what', 'did', 'i', 'my', 'about', 'say', 'said', 'with', 'from', 'that', 'this',
+  'le', 'la', 'les', 'des', 'du', 'de', 'et', 'ou', 'est', 'que', 'qui', 'sur', 'dans', 'mon', 'ma'
+]);
+
+function normalizeText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function extractQueryTokens(query) {
+  const norm = normalizeText(query);
+  const raw = norm.split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
+  const filtered = raw.filter((w) => !STOPWORDS.has(w));
+  return filtered.length ? Array.from(new Set(filtered)) : Array.from(new Set(raw));
+}
+
+function buildLocalFallbackRetrieval(query, memories, plans, uiLang) {
+  const tokens = extractQueryTokens(query);
+  const normQuery = normalizeText(query).trim();
+
+  const scoredMemories = memories
+    .map((m) => {
+      const title = normalizeText(m.title);
+      const transcript = normalizeText(m.transcript);
+      const concepts = normalizeText(Array.isArray(m.concepts) ? m.concepts.join(' ') : '');
+      const segment = normalizeText(m.segment);
+
+      let score = 0;
+      if (normQuery.length >= 3) {
+        if (title.includes(normQuery)) score += 6;
+        if (transcript.includes(normQuery)) score += 4;
+        if (concepts.includes(normQuery)) score += 5;
+      }
+      for (const tok of tokens) {
+        if (title.includes(tok)) score += 3;
+        if (concepts.includes(tok)) score += 3;
+        if (transcript.includes(tok)) score += 2;
+        if (segment.includes(tok)) score += 1;
+      }
+      return { m, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || (a.m.createdAt || 0) - (b.m.createdAt || 0))
+    .slice(0, 6)
+    .sort((a, b) => (a.m.createdAt || 0) - (b.m.createdAt || 0));
+
+  const matchedMemoryIds = scoredMemories.map((x) => x.m.id);
+  const matchedMemSet = new Set(matchedMemoryIds);
+
+  const scoredPlans = plans
+    .map((p) => {
+      const text = normalizeText(p.text);
+      const segment = normalizeText(p.segment);
+      let score = 0;
+      if (p.memoryId && matchedMemSet.has(p.memoryId)) score += 4;
+      if (normQuery.length >= 3 && text.includes(normQuery)) score += 5;
+      for (const tok of tokens) {
+        if (text.includes(tok)) score += 3;
+        if (segment.includes(tok)) score += 1;
+      }
+      return { p, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4);
+
+  const matchedPlanIds = scoredPlans.map((x) => x.p.id);
+
+  const lang = uiLang === 'es' || uiLang === 'fr' ? uiLang : 'en';
+  const titles = scoredMemories.map((x) => '«' + (x.m.title || 'Sin título') + '»');
+
+  let answer = '';
+  if (scoredMemories.length > 0) {
+    if (lang === 'es') {
+      answer =
+        'Gemini está con alta demanda ahora, pero encontré ' +
+        scoredMemories.length +
+        (scoredMemories.length === 1 ? ' recuerdo directo: ' : ' recuerdos directos: ') +
+        titles.join(', ') +
+        '. Tocá cualquiera abajo para leerlo completo.';
+    } else if (lang === 'fr') {
+      answer =
+        'Gemini est momentanément saturé, mais voici ' +
+        scoredMemories.length +
+        ' trace(s) locale(s) correspondante(s) : ' +
+        titles.join(', ') +
+        '.';
+    } else {
+      answer =
+        'Gemini is experiencing high demand right now, so I ran local synaptic matching and found ' +
+        scoredMemories.length +
+        (scoredMemories.length === 1 ? ' memory: ' : ' memories: ') +
+        titles.join(', ') +
+        '. Click any node below to inspect.';
+    }
+  } else {
+    if (lang === 'es') {
+      answer = 'Gemini está con alta demanda en este momento y no hubo coincidencias exactas locales para esa consulta. Probá de nuevo en unos segundos.';
+    } else if (lang === 'fr') {
+      answer = 'Gemini est saturé pour le moment et aucune correspondance locale directe n’a été trouvée. Réessaie dans quelques secondes.';
+    } else {
+      answer = 'Gemini is temporarily experiencing high demand and no direct local keyword matches were found. Please try again shortly.';
+    }
+  }
+
+  return {
+    answer,
+    trail_summary: scoredMemories.length ? titles.join(' -> ') : '',
+    matched_memory_ids: matchedMemoryIds,
+    matched_plan_ids: matchedPlanIds,
+    confidence: scoredMemories.length ? 'medium' : 'low'
+  };
 }
 
 function normalizeRetrievalResult(parsed, validMemoryIds, validPlanIds) {
@@ -342,15 +481,21 @@ module.exports = async function handler(req, res) {
     });
   }
 
+  let rawMemories = [];
+  let rawPlans = [];
+  let query = '';
+  let uiLang = 'en';
+
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
-    const query = typeof body.query === 'string' ? body.query.trim() : '';
+    query = typeof body.query === 'string' ? body.query.trim() : '';
+    uiLang = typeof body.uiLang === 'string' ? body.uiLang.trim().toLowerCase() : 'en';
     if (!query) {
       return res.status(400).json({ error: 'Query is required.' });
     }
 
-    const rawMemories = Array.isArray(body.memories) ? body.memories.slice(0, 150) : [];
-    const rawPlans = Array.isArray(body.plans) ? body.plans.slice(0, 80) : [];
+    rawMemories = Array.isArray(body.memories) ? body.memories.slice(0, 150) : [];
+    rawPlans = Array.isArray(body.plans) ? body.plans.slice(0, 80) : [];
 
     const validMemoryIds = new Set(rawMemories.map((m) => m && m.id).filter(Boolean));
     const validPlanIds = new Set(rawPlans.map((p) => p && p.id).filter(Boolean));
@@ -366,7 +511,17 @@ module.exports = async function handler(req, res) {
     });
   } catch (err) {
     const safeMsg = sanitizeErrorMessage(err && err.message);
-    console.error('[Defrag /api/retrieve] Error:', safeMsg);
+    console.error('[Defrag /api/retrieve] Gemini error, falling back locally:', safeMsg);
+
+    if (query && isRetryableModelError(err)) {
+      const localRetrieved = buildLocalFallbackRetrieval(query, rawMemories, rawPlans, uiLang);
+      return res.status(200).json({
+        ok: true,
+        model: 'local-fallback',
+        retrieved: localRetrieved
+      });
+    }
+
     return res.status(500).json({
       error: safeMsg
     });
