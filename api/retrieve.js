@@ -1,23 +1,37 @@
 // api/retrieve.js — Defrag 2.0 Natural-Language Cortical Retrieval Endpoint
 // Searches the user's encoded memories and open plans in any language,
 // synthesizes a grounded answer, and returns the exact node IDs to illuminate in the 3D graph.
-// Includes fast multi-model fallback + deterministic local lexical fallback if Gemini is congested.
+// Resilient 3-tier pipeline: Gemini (primary) -> Groq (fast AI fallback) -> local lexical fallback.
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const PRIMARY_FAST_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
-const MODEL_CALL_TIMEOUT_MS = 8000;
-const TOTAL_GEMINI_BUDGET_MS = 21000;
-const DISCOVERY_TIMEOUT_MS = 4000;
+const GROQ_API_BASE = 'https://api.groq.com/openai/v1';
+
+const PRIMARY_GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
+const PRIMARY_GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+
+const GEMINI_TIMEOUT_WITH_GROQ_MS = 5000;
+const GEMINI_TIMEOUT_SOLO_MS = 8000;
+const GEMINI_BUDGET_WITH_GROQ_MS = 10000;
+const GEMINI_BUDGET_SOLO_MS = 20000;
+
+const GROQ_TIMEOUT_MS = 7000;
+const GROQ_BUDGET_MS = 12000;
+
+const DISCOVERY_TIMEOUT_MS = 3500;
 const DISCOVERY_CACHE_TTL_MS = 10 * 60 * 1000;
 
-let cachedDiscoveredModels = null;
-let cachedDiscoveredAt = 0;
+let cachedGeminiModels = null;
+let cachedGeminiAt = 0;
+let cachedGroqModels = null;
+let cachedGroqAt = 0;
 
 function sanitizeErrorMessage(msg) {
-  return String(msg || 'Retrieval failed.').replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]');
+  return String(msg || 'Retrieval failed.')
+    .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]')
+    .replace(/(Bearer\s+)[^\s]+/gi, '$1[REDACTED]');
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = MODEL_CALL_TIMEOUT_MS) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 6000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -70,15 +84,15 @@ function rankGeminiModels(rawNames) {
   });
 
   const ordered = [];
-  for (const name of [...candidates, ...PRIMARY_FAST_MODELS]) {
+  for (const name of [...candidates, ...PRIMARY_GEMINI_MODELS]) {
     if (!ordered.includes(name)) ordered.push(name);
   }
   return ordered.slice(0, 6);
 }
 
 async function discoverGeminiModels(apiKey) {
-  if (cachedDiscoveredModels && Date.now() - cachedDiscoveredAt < DISCOVERY_CACHE_TTL_MS) {
-    return cachedDiscoveredModels.slice();
+  if (cachedGeminiModels && Date.now() - cachedGeminiAt < DISCOVERY_CACHE_TTL_MS) {
+    return cachedGeminiModels.slice();
   }
   try {
     const res = await fetchWithTimeout(
@@ -89,7 +103,7 @@ async function discoverGeminiModels(apiKey) {
       },
       DISCOVERY_TIMEOUT_MS
     );
-    if (!res.ok) return PRIMARY_FAST_MODELS.slice();
+    if (!res.ok) return PRIMARY_GEMINI_MODELS.slice();
     const data = await res.json();
     const models = (data.models || []).filter(
       (m) =>
@@ -98,11 +112,69 @@ async function discoverGeminiModels(apiKey) {
     );
     const names = models.map((m) => (m.name || '').replace(/^models\//, ''));
     const ranked = rankGeminiModels(names);
-    cachedDiscoveredModels = ranked;
-    cachedDiscoveredAt = Date.now();
+    cachedGeminiModels = ranked;
+    cachedGeminiAt = Date.now();
     return ranked.slice();
   } catch {
-    return PRIMARY_FAST_MODELS.slice();
+    return PRIMARY_GEMINI_MODELS.slice();
+  }
+}
+
+function rankGroqModels(rawIds) {
+  const unique = Array.from(new Set((rawIds || []).filter(Boolean)));
+  const excluded = /whisper|guard|safeguard|tts|orpheus|audio|vision|compound|embed|rerank|moderation/i;
+
+  const candidates = unique.filter((id) => !excluded.test(id));
+  const preferredOrder = (id) => {
+    const idx = PRIMARY_GROQ_MODELS.indexOf(id);
+    if (idx !== -1) return idx;
+    if (/gpt-oss-120b/i.test(id)) return 10;
+    if (/gpt-oss-20b/i.test(id)) return 11;
+    if (/qwen/i.test(id)) return 12;
+    if (/llama/i.test(id)) return 13;
+    return 50;
+  };
+
+  candidates.sort((a, b) => {
+    const pa = preferredOrder(a);
+    const pb = preferredOrder(b);
+    if (pa !== pb) return pa - pb;
+    return a.localeCompare(b);
+  });
+
+  const ordered = [];
+  for (const id of [...PRIMARY_GROQ_MODELS, ...candidates]) {
+    if (!ordered.includes(id)) ordered.push(id);
+  }
+  return ordered.slice(0, 6);
+}
+
+async function discoverGroqModels(groqKey) {
+  if (cachedGroqModels && Date.now() - cachedGroqAt < DISCOVERY_CACHE_TTL_MS) {
+    return cachedGroqModels.slice();
+  }
+  try {
+    const res = await fetchWithTimeout(
+      GROQ_API_BASE + '/models',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer ' + groqKey
+        }
+      },
+      DISCOVERY_TIMEOUT_MS
+    );
+    if (!res.ok) return PRIMARY_GROQ_MODELS.slice();
+    const data = await res.json();
+    const ids = (Array.isArray(data.data) ? data.data : [])
+      .filter((m) => m && m.id && m.active !== false)
+      .map((m) => String(m.id));
+    const ranked = rankGroqModels(ids);
+    cachedGroqModels = ranked;
+    cachedGroqAt = Date.now();
+    return ranked.slice();
+  } catch {
+    return PRIMARY_GROQ_MODELS.slice();
   }
 }
 
@@ -115,9 +187,10 @@ function isRetryableModelError(err) {
     status === 404 ||
     status === 429 ||
     status === 500 ||
+    status === 502 ||
     status === 503 ||
     status === 504 ||
-    /no longer available|not found|not supported|deprecated|invalid model|retired|overloaded|high demand|temporarily unavailable/i.test(msg)
+    /no longer available|not found|not supported|deprecated|decommissioned|invalid model|retired|overloaded|high demand|temporarily unavailable|rate limit/i.test(msg)
   );
 }
 
@@ -172,7 +245,8 @@ function buildRetrievalPrompt(query, memories, plans) {
     query,
     '"""',
     '',
-    'Return ONLY valid JSON matching the requested schema.'
+    'Return ONLY a single valid JSON object with this exact shape:',
+    '{"answer":"...","trail_summary":"...","matched_memory_ids":["..."],"matched_plan_ids":["..."],"confidence":"high|medium|low"}'
   ].join('\n');
 }
 
@@ -202,8 +276,15 @@ function cleanJsonText(raw) {
   if (text.startsWith('```')) {
     text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
   }
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    text = text.slice(firstBrace, lastBrace + 1);
+  }
   return text;
 }
+
+// ── Tier 1: Gemini ───────────────────────────────────────────────────────────
 
 async function callGemini({ apiKey, model, promptText, useAdvancedConfig, timeoutMs }) {
   const endpoint = GEMINI_API_BASE + '/' + encodeURIComponent(model) + ':generateContent';
@@ -233,7 +314,7 @@ async function callGemini({ apiKey, model, promptText, useAdvancedConfig, timeou
         generationConfig
       })
     },
-    timeoutMs || MODEL_CALL_TIMEOUT_MS
+    timeoutMs
   );
 
   const data = await res.json().catch(() => ({}));
@@ -247,7 +328,7 @@ async function callGemini({ apiKey, model, promptText, useAdvancedConfig, timeou
   return JSON.parse(cleanJsonText(text));
 }
 
-async function tryModel(apiKey, model, promptText, timeoutMs) {
+async function tryGeminiModel(apiKey, model, promptText, timeoutMs) {
   try {
     const parsed = await callGemini({ apiKey, model, promptText, useAdvancedConfig: true, timeoutMs });
     return { model, parsed };
@@ -260,19 +341,21 @@ async function tryModel(apiKey, model, promptText, timeoutMs) {
   }
 }
 
-async function callGeminiWithFallback({ apiKey, promptText }) {
+async function callGeminiWithFallback({ apiKey, promptText, hasGroqFallback }) {
   const startedAt = Date.now();
+  const perCallTimeout = hasGroqFallback ? GEMINI_TIMEOUT_WITH_GROQ_MS : GEMINI_TIMEOUT_SOLO_MS;
+  const totalBudget = hasGroqFallback ? GEMINI_BUDGET_WITH_GROQ_MS : GEMINI_BUDGET_SOLO_MS;
   const tried = new Set();
   let lastErr = null;
 
-  const remainingMs = () => TOTAL_GEMINI_BUDGET_MS - (Date.now() - startedAt);
+  const remainingMs = () => totalBudget - (Date.now() - startedAt);
 
-  for (const model of PRIMARY_FAST_MODELS) {
+  for (const model of PRIMARY_GEMINI_MODELS) {
     const rem = remainingMs();
-    if (rem < 2500) break;
+    if (rem < 2000) break;
     tried.add(model);
     try {
-      return await tryModel(apiKey, model, promptText, Math.min(MODEL_CALL_TIMEOUT_MS, rem));
+      return await tryGeminiModel(apiKey, model, promptText, Math.min(perCallTimeout, rem));
     } catch (err) {
       lastErr = err;
       if (!isRetryableModelError(err)) throw err;
@@ -284,10 +367,10 @@ async function callGeminiWithFallback({ apiKey, promptText }) {
     for (const model of discovered) {
       if (tried.has(model)) continue;
       const rem = remainingMs();
-      if (rem < 2500) break;
+      if (rem < 2000) break;
       tried.add(model);
       try {
-        return await tryModel(apiKey, model, promptText, Math.min(MODEL_CALL_TIMEOUT_MS, rem));
+        return await tryGeminiModel(apiKey, model, promptText, Math.min(perCallTimeout, rem));
       } catch (err) {
         lastErr = err;
         if (!isRetryableModelError(err)) throw err;
@@ -298,7 +381,110 @@ async function callGeminiWithFallback({ apiKey, promptText }) {
   throw lastErr || new Error('No compatible Gemini model available.');
 }
 
-// Deterministic local fallback when Gemini experiences temporary high demand / timeouts
+// ── Tier 2: Groq (OpenAI-compatible fast fallback) ───────────────────────────
+
+async function callGroq({ groqKey, model, promptText, useJsonMode, timeoutMs }) {
+  const endpoint = GROQ_API_BASE + '/chat/completions';
+  const payload = {
+    model,
+    messages: [
+      {
+        role: 'system',
+        content: 'You are Defrag, a precise cortical memory retrieval engine. Reply with valid JSON only.'
+      },
+      {
+        role: 'user',
+        content: promptText
+      }
+    ],
+    temperature: 0.1,
+    max_tokens: 1024
+  };
+
+  if (useJsonMode) {
+    payload.response_format = { type: 'json_object' };
+    if (/gpt-oss/i.test(model)) {
+      payload.reasoning_effort = 'low';
+    }
+  }
+
+  const res = await fetchWithTimeout(
+    endpoint,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + groqKey
+      },
+      body: JSON.stringify(payload)
+    },
+    timeoutMs || GROQ_TIMEOUT_MS
+  );
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(sanitizeErrorMessage(data?.error?.message || ('Groq HTTP ' + res.status)));
+    err.status = res.status;
+    throw err;
+  }
+
+  const text = data?.choices?.[0]?.message?.content || '';
+  return JSON.parse(cleanJsonText(text));
+}
+
+async function tryGroqModel(groqKey, model, promptText, timeoutMs) {
+  try {
+    const parsed = await callGroq({ groqKey, model, promptText, useJsonMode: true, timeoutMs });
+    return { model: 'groq:' + model, parsed };
+  } catch (firstErr) {
+    if (firstErr.status === 400 && !isRetryableModelError(firstErr)) {
+      const parsed = await callGroq({ groqKey, model, promptText, useJsonMode: false, timeoutMs });
+      return { model: 'groq:' + model, parsed };
+    }
+    throw firstErr;
+  }
+}
+
+async function callGroqWithFallback({ groqKey, promptText }) {
+  const startedAt = Date.now();
+  const tried = new Set();
+  let lastErr = null;
+
+  const remainingMs = () => GROQ_BUDGET_MS - (Date.now() - startedAt);
+
+  for (const model of PRIMARY_GROQ_MODELS) {
+    const rem = remainingMs();
+    if (rem < 2000) break;
+    tried.add(model);
+    try {
+      return await tryGroqModel(groqKey, model, promptText, Math.min(GROQ_TIMEOUT_MS, rem));
+    } catch (err) {
+      lastErr = err;
+      if (!isRetryableModelError(err)) throw err;
+    }
+  }
+
+  if (remainingMs() >= 3000) {
+    const discovered = await discoverGroqModels(groqKey);
+    for (const model of discovered) {
+      if (tried.has(model)) continue;
+      const rem = remainingMs();
+      if (rem < 2000) break;
+      tried.add(model);
+      try {
+        return await tryGroqModel(groqKey, model, promptText, Math.min(GROQ_TIMEOUT_MS, rem));
+      } catch (err) {
+        lastErr = err;
+        if (!isRetryableModelError(err)) throw err;
+      }
+    }
+  }
+
+  throw lastErr || new Error('No compatible Groq model available.');
+}
+
+// ── Tier 3: Deterministic Local Lexical Fallback ─────────────────────────────
+
 const STOPWORDS = new Set([
   'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'de', 'del', 'al', 'en', 'y', 'o', 'a',
   'que', 'qué', 'como', 'cómo', 'por', 'para', 'con', 'sin', 'sobre', 'acerca', 'mi', 'mis',
@@ -381,21 +567,21 @@ function buildLocalFallbackRetrieval(query, memories, plans, uiLang) {
   if (scoredMemories.length > 0) {
     if (lang === 'es') {
       answer =
-        'Gemini está con alta demanda ahora, pero encontré ' +
+        'Los motores de IA están con alta demanda ahora, pero encontré ' +
         scoredMemories.length +
         (scoredMemories.length === 1 ? ' recuerdo directo: ' : ' recuerdos directos: ') +
         titles.join(', ') +
         '. Tocá cualquiera abajo para leerlo completo.';
     } else if (lang === 'fr') {
       answer =
-        'Gemini est momentanément saturé, mais voici ' +
+        'Les moteurs IA sont momentanément saturés, mais voici ' +
         scoredMemories.length +
         ' trace(s) locale(s) correspondante(s) : ' +
         titles.join(', ') +
         '.';
     } else {
       answer =
-        'Gemini is experiencing high demand right now, so I ran local synaptic matching and found ' +
+        'AI providers are experiencing high demand right now, so I ran local synaptic matching and found ' +
         scoredMemories.length +
         (scoredMemories.length === 1 ? ' memory: ' : ' memories: ') +
         titles.join(', ') +
@@ -403,11 +589,11 @@ function buildLocalFallbackRetrieval(query, memories, plans, uiLang) {
     }
   } else {
     if (lang === 'es') {
-      answer = 'Gemini está con alta demanda en este momento y no hubo coincidencias exactas locales para esa consulta. Probá de nuevo en unos segundos.';
+      answer = 'Los motores de IA están con alta demanda en este momento y no hubo coincidencias exactas locales para esa consulta. Probá de nuevo en unos segundos.';
     } else if (lang === 'fr') {
-      answer = 'Gemini est saturé pour le moment et aucune correspondance locale directe n’a été trouvée. Réessaie dans quelques secondes.';
+      answer = 'Les moteurs IA sont saturés pour le moment et aucune correspondance locale directe n’a été trouvée. Réessaie dans quelques secondes.';
     } else {
-      answer = 'Gemini is temporarily experiencing high demand and no direct local keyword matches were found. Please try again shortly.';
+      answer = 'AI providers are temporarily experiencing high demand and no direct local keyword matches were found. Please try again shortly.';
     }
   }
 
@@ -463,6 +649,8 @@ function normalizeRetrievalResult(parsed, validMemoryIds, validPlanIds) {
   };
 }
 
+// ── Vercel Serverless Handler ────────────────────────────────────────────────
+
 module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
@@ -474,10 +662,11 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed. Use POST.' });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
+  const geminiKey = process.env.GEMINI_API_KEY;
+  const groqKey = process.env.GROQ_API_KEY;
+  if (!geminiKey && !groqKey) {
     return res.status(500).json({
-      error: 'Missing GEMINI_API_KEY environment variable in Vercel.'
+      error: 'Missing GEMINI_API_KEY or GROQ_API_KEY environment variable in Vercel.'
     });
   }
 
@@ -499,21 +688,48 @@ module.exports = async function handler(req, res) {
 
     const validMemoryIds = new Set(rawMemories.map((m) => m && m.id).filter(Boolean));
     const validPlanIds = new Set(rawPlans.map((p) => p && p.id).filter(Boolean));
-
     const promptText = buildRetrievalPrompt(query, rawMemories, rawPlans);
-    const { model, parsed } = await callGeminiWithFallback({ apiKey, promptText });
-    const retrieved = normalizeRetrievalResult(parsed, validMemoryIds, validPlanIds);
 
-    return res.status(200).json({
-      ok: true,
-      model,
-      retrieved
-    });
+    let result = null;
+    let lastErr = null;
+
+    if (geminiKey) {
+      try {
+        result = await callGeminiWithFallback({
+          apiKey: geminiKey,
+          promptText,
+          hasGroqFallback: Boolean(groqKey)
+        });
+      } catch (gemErr) {
+        lastErr = gemErr;
+        console.error('[Defrag /api/retrieve] Gemini failed:', sanitizeErrorMessage(gemErr && gemErr.message));
+      }
+    }
+
+    if (!result && groqKey) {
+      try {
+        result = await callGroqWithFallback({ groqKey, promptText });
+      } catch (groqErr) {
+        lastErr = groqErr;
+        console.error('[Defrag /api/retrieve] Groq fallback failed:', sanitizeErrorMessage(groqErr && groqErr.message));
+      }
+    }
+
+    if (result) {
+      const retrieved = normalizeRetrievalResult(result.parsed, validMemoryIds, validPlanIds);
+      return res.status(200).json({
+        ok: true,
+        model: result.model,
+        retrieved
+      });
+    }
+
+    throw lastErr || new Error('All AI retrieval providers failed.');
   } catch (err) {
     const safeMsg = sanitizeErrorMessage(err && err.message);
-    console.error('[Defrag /api/retrieve] Gemini error, falling back locally:', safeMsg);
+    console.error('[Defrag /api/retrieve] Falling back locally:', safeMsg);
 
-    if (query && isRetryableModelError(err)) {
+    if (query) {
       const localRetrieved = buildLocalFallbackRetrieval(query, rawMemories, rawPlans, uiLang);
       return res.status(200).json({
         ok: true,
